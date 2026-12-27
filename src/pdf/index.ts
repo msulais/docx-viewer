@@ -1,3 +1,22 @@
+/**
+ * Zero-dependency DOCX-to-PDF exporter supporting pure vector PDF generation with
+ * subsetted TrueType (`CIDFontType2` + `/ToUnicode`) embedding, Chromium Local Font
+ * Access, smart image optimization, clickable links, and an optional HiDPI raster mode.
+ *
+ * @example
+ * ```ts
+ * import { downloadPdf, exportDocxToPdf, PdfExportMode } from '@biru/docx-viewer/pdf'
+ *
+ * const pdfBytes = await exportDocxToPdf(docxBuffer, {
+ * 	mode: PdfExportMode.Vector,
+ * 	useLocalFonts: true,
+ * })
+ * downloadPdf(pdfBytes, 'document.pdf')
+ * ```
+ *
+ * @module
+ */
+
 export {
 	downloadPdf,
 	exportDocxToPdf,
