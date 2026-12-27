@@ -8,8 +8,8 @@ Because `layoutDocument` produces pure page geometry in typographic points (`1 p
 
 | Mode | Description | Best For |
 | :--- | :--- | :--- |
-| `'vector'` | Pure vector PDF with TrueType `CIDFontType2` + `/ToUnicode` embedding (and width-matched Standard 14 fallback), native vector paths for tables/borders/underlines, direct JPEG `/DCTDecode` + PNG/SVG `/FlateDecode`+`/SMask`, and clickable `/Link` URI annotations. | Infinite-zoom sharp text, crisp typography, Unicode copy/search, and small vector output. |
-| `'raster'` | HiDPI Canvas-backed JPEG pages (`scale: 2` = 192 DPI by default; `scale: 3` = 288 DPI for high zoom) with clickable `/Link` annotations and an optional invisible PDF text layer (`3 Tr`) for `Ctrl+F` search & copy. | 100% pixel parity with Canvas for complex shaping, unsupported OpenType CFF/WOFF fonts, or Firefox/Safari when no `.ttf` files are supplied. |
+| `'vector'` *(default)* | Pure vector PDF with subsetted TrueType `CIDFontType2` + `/ToUnicode` embedding (and width-matched Standard 14 fallback), native vector paths for tables/borders/underlines, smart JPEG/PNG image optimization, and clickable `/Link` URI annotations. | Primary export mode: infinite-zoom sharp true text, Unicode copy/search, and compact Word-like file sizes. |
+| `'raster'` *(optional fallback)* | HiDPI Canvas-backed JPEG pages (`scale: 2` = 192 DPI by default) with clickable `/Link` annotations and an optional invisible PDF text layer (`3 Tr`) for `Ctrl+F` search & copy. | Complex script shaping (Arabic/Indic/emoji), CFF `.otf` fonts, or Firefox/Safari when no `.ttf` binaries are provided. |
 
 ## Vector Font Pipeline (4-Tier Resolution + Subsetting)
 

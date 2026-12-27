@@ -588,7 +588,7 @@ export function mountDemo(container: HTMLElement): void {
 								),
 								new BrButton(
 									{
-										variant: [BrButton.Variant.Outlined],
+										variant: [BrButton.Variant.Filled],
 										size: BrButton.Size.Small,
 										events: {
 											click: () => {
@@ -608,52 +608,17 @@ export function mountDemo(container: HTMLElement): void {
 															},
 														)
 														const baseName = state.fileName.replace(/\.docx$/i, '')
-														downloadPdf(pdfBytes, `${baseName}-vector.pdf`)
+														downloadPdf(pdfBytes, `${baseName}.pdf`)
 													}
 													catch (err) {
 														const msg = err instanceof Error ? err.message : String(err)
-														errorMessage.set(`Vector PDF export failed: ${msg}`)
+														errorMessage.set(`PDF export failed: ${msg}`)
 													}
 												})()
 											},
 										},
 									},
-									['PDF (Vector)'],
-								),
-								new BrButton(
-									{
-										variant: [BrButton.Variant.Filled],
-										size: BrButton.Size.Small,
-										events: {
-											click: () => {
-												void (async () => {
-													if (!activeViewer?.layout) {
-														return
-													}
-													try {
-														errorMessage.set(null)
-														const pdfBytes = await exportLayoutToPdf(
-															activeViewer.layout,
-															doc,
-															{
-																mode: PdfExportMode.Raster,
-																scale: 3,
-																searchableText: true,
-																title: state.fileName,
-															},
-														)
-														const baseName = state.fileName.replace(/\.docx$/i, '')
-														downloadPdf(pdfBytes, `${baseName}-hidpi.pdf`)
-													}
-													catch (err) {
-														const msg = err instanceof Error ? err.message : String(err)
-														errorMessage.set(`HiDPI PDF export failed: ${msg}`)
-													}
-												})()
-											},
-										},
-									},
-									['PDF (HiDPI)'],
+									['Export PDF'],
 								),
 							]),
 						]),
