@@ -340,11 +340,16 @@ export class NumberingRegistry {
 		return NumberingRegistry.fromXml(xml, theme)
 	}
 
-	/** Resolves the effective level definition for `(numId, ilvl)`. */
+	/** Resolves the effective level definition, `abstractNumId`, and optional `startOverride` for `(numId, ilvl)`. */
 	public resolveLevel(
 		numId: number,
 		ilvl: number,
-	): { def: NumberingLevelDef; start: number } | undefined {
+	): {
+		abstractNumId: number
+		def: NumberingLevelDef
+		start: number
+		startOverride?: number
+	} | undefined {
 		const num = this.#nums.get(numId)
 		if (!num) {
 			return undefined
@@ -356,8 +361,9 @@ export class NumberingRegistry {
 			return undefined
 		}
 
-		const start = num.startOverrides.get(ilvl) ?? def.start
-		return { def, start }
+		const startOverride = num.startOverrides.get(ilvl)
+		const start = startOverride ?? def.start
+		return { abstractNumId: num.abstractNumId, def, start, startOverride }
 	}
 
 	/** Creates a fresh stateful counter tracker for walking a document body. */
@@ -366,11 +372,17 @@ export class NumberingRegistry {
 	}
 }
 
-/** Stateful multi-level list counter used while parsing a document's paragraphs in order. */
+/**
+ * Stateful multi-level list counter used while parsing a document's paragraphs in order.
+ * Per [MS-OI29500], counters are tracked per `abstractNumId`, and a `<w:startOverride>`
+ * on a `numId` resets the shared counter once on first encounter ("Restart at 1").
+ */
 export class NumberingTracker {
 	readonly #registry: NumberingRegistry
-	// Maps numId -> Map<ilvl, currentCount>
+	// Maps abstractNumId -> Map<ilvl, currentCount>
 	readonly #counters: Map<number, Map<number, number>> = new Map()
+	// Tracks `${numId}:${ilvl}` pairs whose one-time startOverride has been applied
+	readonly #appliedStartOverrides: Set<string> = new Set()
 
 	constructor(registry: NumberingRegistry) {
 		this.#registry = registry
@@ -387,15 +399,26 @@ export class NumberingTracker {
 			return undefined
 		}
 
-		const { def, start } = resolved
-		let levelMap = this.#counters.get(numId)
+		const { abstractNumId, def, start, startOverride } = resolved
+		let levelMap = this.#counters.get(abstractNumId)
 		if (!levelMap) {
 			levelMap = new Map<number, number>()
-			this.#counters.set(numId, levelMap)
+			this.#counters.set(abstractNumId, levelMap)
 		}
 
-		const prev = levelMap.get(ilvl)
-		const nextCount = prev === undefined ? start : prev + 1
+		const overrideKey = `${numId}:${ilvl}`
+		const shouldApplyOverride =
+			startOverride !== undefined && !this.#appliedStartOverrides.has(overrideKey)
+
+		let nextCount: number
+		if (shouldApplyOverride) {
+			this.#appliedStartOverrides.add(overrideKey)
+			nextCount = startOverride
+		}
+		else {
+			const prev = levelMap.get(ilvl)
+			nextCount = prev === undefined ? start : prev + 1
+		}
 		levelMap.set(ilvl, nextCount)
 
 		// Reset all deeper levels unless their lvlRestart explicitly disables resetting (`0`).

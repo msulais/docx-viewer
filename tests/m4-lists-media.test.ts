@@ -92,6 +92,8 @@ describe('Numbering formatters and multi-level tracker', () => {
 		expect(tracker.next(10, 1, RUN_STYLE)?.marker.text).toBe('2.1.')
 
 		expect(tracker.next(11, 0, RUN_STYLE)?.marker.text).toBe('5.')
+		// Subsequent item referencing base numId=10 shares abstractNumId=1 and continues from 5 -> 6
+		expect(tracker.next(10, 0, RUN_STYLE)?.marker.text).toBe('6.')
 
 		const bullet = tracker.next(20, 0, RUN_STYLE)!
 		expect(bullet.marker.text).toBe('•')

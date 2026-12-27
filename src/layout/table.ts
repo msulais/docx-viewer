@@ -226,6 +226,7 @@ export function layoutFlowBlocks(
 	availableWidthPt: number,
 	defaultTabStopPt: number,
 	fieldContext?: PageFieldContext,
+	includeOuterParagraphSpacing = false,
 ): { blocks: LayoutBlock[]; totalHeightPt: number } {
 	const laidOut: LayoutBlock[] = []
 	let cursorY = 0
@@ -265,7 +266,9 @@ export function layoutFlowBlocks(
 		}
 
 		const topGap =
-			laidOut.length === 0 ? 0 : Math.max(lastAfterPt, block.style.spacing.beforePt)
+			laidOut.length === 0
+				? (includeOuterParagraphSpacing ? block.style.spacing.beforePt : 0)
+				: Math.max(lastAfterPt, block.style.spacing.beforePt)
 		const paraBlock = layoutParagraphBox(
 			block,
 			measurer,
@@ -279,7 +282,8 @@ export function layoutFlowBlocks(
 		lastAfterPt = block.style.spacing.afterPt
 	}
 
-	return { blocks: laidOut, totalHeightPt: cursorY }
+	const totalHeightPt = includeOuterParagraphSpacing ? cursorY + lastAfterPt : cursorY
+	return { blocks: laidOut, totalHeightPt }
 }
 
 function pickBorder(
@@ -392,6 +396,7 @@ export function measureTable(
 				innerWidth,
 				defaultTabStopPt,
 				fieldContext,
+				true,
 			)
 
 			const anchor: PlacedAnchorCell = {
