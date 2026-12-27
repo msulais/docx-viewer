@@ -1,5 +1,6 @@
 export { DEFAULT_SECTION_PROPERTIES, parseDocx, parseSectionProperties } from './document.ts'
-export { parseInlineDrawing } from './media.ts'
+export { deobfuscateOdttf, loadEmbeddedFonts } from './fonts.ts'
+export { parseAnchoredDrawing, parseInlineDrawing } from './media.ts'
 export {
 	formatLetter,
 	formatListNumber,

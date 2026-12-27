@@ -118,6 +118,18 @@ export interface LayoutPlaceholderBlock {
 /** Discriminated union of laid-out page blocks. */
 export type LayoutBlock = LayoutParagraphBlock | LayoutTableBlock | LayoutPlaceholderBlock
 
+/** A positioned floating/anchored image rendered behind or above page text. */
+export interface LayoutFloatingImage {
+	readonly xPt: number
+	readonly yPt: number
+	readonly widthPt: number
+	readonly heightPt: number
+	readonly mediaId: string
+	readonly altText: string
+	readonly behindDoc: boolean
+	readonly hyperlink?: HyperlinkTarget
+}
+
 /** A single paginated page with pure geometric coordinates in points (`pt`). */
 export interface LayoutPage {
 	readonly pageNumber: number
@@ -127,6 +139,8 @@ export interface LayoutPage {
 	readonly margins: PageMargins
 	readonly headerBlocks: readonly LayoutBlock[]
 	readonly footerBlocks: readonly LayoutBlock[]
+	readonly backgroundFloats?: readonly LayoutFloatingImage[]
+	readonly foregroundFloats?: readonly LayoutFloatingImage[]
 	readonly blocks: readonly LayoutBlock[]
 }
 

@@ -3,6 +3,7 @@ import type { HyperlinkTarget, ParagraphBlock } from '../model/document.ts'
 import type { LayoutFragment, LayoutLine, TextMeasurer } from '../model/layout.ts'
 import { LineSpacingRule, TabStopAlign, TextAlign, VerticalAlignRun } from '../model/style.ts'
 import type { ResolvedRunStyle, TabStop, TabStopAlignValue } from '../model/style.ts'
+import { reorderLineFragmentsBidi } from './bidi.ts'
 import { tokenizeForLineBreak } from './linebreak.ts'
 import { getDisplayText } from './measurer.ts'
 
@@ -10,6 +11,17 @@ import { getDisplayText } from './measurer.ts'
 export interface PageFieldContext {
 	readonly pageNumber: number
 	readonly totalPages: number
+}
+
+/**
+ * Floating exclusion rectangle in paragraph-relative vertical coords (`topPt..bottomPt`)
+ * and column-relative horizontal coords (`leftPt..rightPt`).
+ */
+export interface FloatExclusion {
+	readonly topPt: number
+	readonly bottomPt: number
+	readonly leftPt: number
+	readonly rightPt: number
 }
 
 interface PendingItem {
@@ -32,6 +44,7 @@ interface PendingItem {
 export interface WrappedParagraphLine {
 	readonly line: LayoutLine
 	readonly pageBreakAfter: boolean
+	readonly columnBreakAfter: boolean
 }
 
 function getVerticalShiftPt(style: ResolvedRunStyle): number {
@@ -44,11 +57,6 @@ function getVerticalShiftPt(style: ResolvedRunStyle): number {
 	return 0
 }
 
-/**
- * Resolves the next tab stop after `currentXPt`.
- * Per ECMA-376 §17.3.1.12, hanging indents (`firstLinePt < 0`) contribute an implicit
- * left tab stop at `leftPt`, and explicit custom stops take priority before default stops.
- */
 function resolveNextTabStop(
 	currentXPt: number,
 	customTabs: readonly TabStop[],
@@ -111,7 +119,6 @@ function splitOversizedToken(
 	return chunks
 }
 
-/** Shifts items following right-aligned or center-aligned custom tab stops onto their stop X. */
 function applyTabStopAlignments(items: PendingItem[], lineStartXPt: number): void {
 	for (let i = 0; i < items.length; i++) {
 		const tab = items[i]!
@@ -159,6 +166,7 @@ function finalizeLine(
 	measurer: TextMeasurer,
 	isLastLine: boolean,
 	pageBreakAfter: boolean,
+	columnBreakAfter: boolean,
 ): WrappedParagraphLine {
 	let endIndex = rawItems.length
 	while (
@@ -258,7 +266,7 @@ function finalizeLine(
 		}
 	}
 
-	const fragments: LayoutFragment[] = []
+	let fragments: LayoutFragment[] = []
 	let cumulativeJustifyShift = 0
 
 	for (let i = 0; i < items.length; i++) {
@@ -304,6 +312,7 @@ function finalizeLine(
 		const prev = fragments[fragments.length - 1]
 		const canCoalesce =
 			extraPerGapPt === 0 &&
+			!paragraph.style.bidi &&
 			prev !== undefined &&
 			prev.kind === 'text' &&
 			prev.style === item.style &&
@@ -349,8 +358,11 @@ function finalizeLine(
 		}
 	}
 
+	fragments = reorderLineFragmentsBidi(fragments, paragraph.style.bidi)
+
 	return {
 		pageBreakAfter,
+		columnBreakAfter,
 		line: {
 			xPt: lineStartXPt,
 			yPt: 0,
@@ -366,7 +378,7 @@ function finalizeLine(
 
 /**
  * Wraps a `ParagraphBlock` into positioned `WrappedParagraphLine`s relative to
- * the container's content box (`0 .. contentWidthPt`).
+ * the container's content box (`0 .. contentWidthPt`), respecting float exclusions and BiDi.
  */
 export function layoutParagraphLines(
 	paragraph: ParagraphBlock,
@@ -374,20 +386,47 @@ export function layoutParagraphLines(
 	contentWidthPt: number,
 	defaultTabStopPt: number,
 	fieldContext?: PageFieldContext,
+	floatExclusions?: readonly FloatExclusion[],
 ): WrappedParagraphLine[] {
 	const { leftPt, rightPt, firstLinePt } = paragraph.style.indent
-	const lineRightEdgePt = Math.max(1, contentWidthPt - rightPt)
+	const baseRightEdgePt = Math.max(1, contentWidthPt - rightPt)
 	const hangingTabStopPt = firstLinePt < 0 && leftPt > 0 ? leftPt : null
+	const estLineHeightPt = Math.max(10, paragraph.style.defaultRunStyle.fontSizePt * 1.2)
 
-	const getLineGeometry = (lineIndex: number): { startXPt: number; availWidthPt: number } => {
-		const startXPt = lineIndex === 0 ? leftPt + firstLinePt : leftPt
-		const availWidthPt = Math.max(1, lineRightEdgePt - startXPt)
-		return { startXPt, availWidthPt }
+	const getLineGeometry = (
+		lineIndex: number,
+		paraYPt: number,
+	): { startXPt: number; rightEdgePt: number; availWidthPt: number } => {
+		let startXPt = lineIndex === 0 ? leftPt + firstLinePt : leftPt
+		let rightEdgePt = baseRightEdgePt
+
+		if (floatExclusions && floatExclusions.length > 0) {
+			const bandTop = paraYPt
+			const bandBottom = paraYPt + estLineHeightPt
+			const midX = contentWidthPt / 2
+
+			for (const ex of floatExclusions) {
+				if (ex.bottomPt <= bandTop + 0.5 || ex.topPt >= bandBottom - 0.5) {
+					continue
+				}
+				const exCenter = (ex.leftPt + ex.rightPt) / 2
+				if (exCenter <= midX) {
+					startXPt = Math.max(startXPt, ex.rightPt)
+				}
+				else {
+					rightEdgePt = Math.min(rightEdgePt, ex.leftPt)
+				}
+			}
+		}
+
+		const availWidthPt = Math.max(12, rightEdgePt - startXPt)
+		return { startXPt, rightEdgePt: startXPt + availWidthPt, availWidthPt }
 	}
 
 	const wrappedLines: WrappedParagraphLine[] = []
 	let lineIndex = 0
-	let { startXPt, availWidthPt } = getLineGeometry(0)
+	let cumulativeYPt = 0
+	let { startXPt, rightEdgePt: lineRightEdgePt, availWidthPt } = getLineGeometry(0, 0)
 	let cursorXPt = startXPt
 	let currentItems: PendingItem[] = []
 	let activeTabAlign: TabStopAlignValue | null = null
@@ -402,21 +441,27 @@ export function layoutParagraphLines(
 		activeTabContentWidthPt = 0
 	}
 
-	const commitLine = (isLastLine: boolean, pageBreakAfter: boolean): void => {
-		wrappedLines.push(
-			finalizeLine(
-				currentItems,
-				startXPt,
-				availWidthPt,
-				paragraph,
-				measurer,
-				isLastLine,
-				pageBreakAfter,
-			),
+	const commitLine = (
+		isLastLine: boolean,
+		pageBreakAfter: boolean,
+		columnBreakAfter: boolean,
+	): void => {
+		const finalized = finalizeLine(
+			currentItems,
+			startXPt,
+			availWidthPt,
+			paragraph,
+			measurer,
+			isLastLine,
+			pageBreakAfter,
+			columnBreakAfter,
 		)
+		wrappedLines.push(finalized)
+		cumulativeYPt += finalized.line.heightPt
 		lineIndex++
-		const geom = getLineGeometry(lineIndex)
+		const geom = getLineGeometry(lineIndex, cumulativeYPt)
 		startXPt = geom.startXPt
+		lineRightEdgePt = geom.rightEdgePt
 		availWidthPt = geom.availWidthPt
 		cursorXPt = startXPt
 		currentItems = []
@@ -506,7 +551,7 @@ export function layoutParagraphLines(
 			const fitsCurrent = doesWidthFitCurrentLine(metrics.widthPt)
 
 			if (!fitsCurrent && !token.isWhitespace && currentItems.length > 0) {
-				commitLine(false, false)
+				commitLine(false, false, false)
 			}
 
 			const freshMetrics = measurer.measure(token.text, style)
@@ -528,7 +573,7 @@ export function layoutParagraphLines(
 					})
 					cursorXPt += partMetrics.widthPt
 					if (p < parts.length - 1) {
-						commitLine(false, false)
+						commitLine(false, false, false)
 					}
 				}
 				continue
@@ -558,9 +603,11 @@ export function layoutParagraphLines(
 		}
 
 		if (inline.kind === 'break') {
-			const isPageBreak =
-				inline.breakType === BreakType.Page || inline.breakType === BreakType.Column
-			commitLine(true, isPageBreak)
+			commitLine(
+				true,
+				inline.breakType === BreakType.Page,
+				inline.breakType === BreakType.Column,
+			)
 			continue
 		}
 
@@ -572,7 +619,7 @@ export function layoutParagraphLines(
 				hangingTabStopPt,
 			)
 			if (stop.positionPt > lineRightEdgePt + 0.01 && currentItems.length > 0) {
-				commitLine(false, false)
+				commitLine(false, false, false)
 				stop = resolveNextTabStop(
 					cursorXPt,
 					paragraph.style.tabs,
@@ -613,7 +660,7 @@ export function layoutParagraphLines(
 			let drawW = inline.widthPt
 			let drawH = inline.heightPt
 			if (cursorXPt + drawW > lineRightEdgePt + 0.01 && currentItems.length > 0) {
-				commitLine(false, false)
+				commitLine(false, false, false)
 			}
 			if (drawW > availWidthPt) {
 				const ratio = availWidthPt / drawW
@@ -653,7 +700,7 @@ export function layoutParagraphLines(
 	}
 
 	if (currentItems.length > 0 || wrappedLines.length === 0) {
-		commitLine(true, false)
+		commitLine(true, false, false)
 	}
 
 	return wrappedLines

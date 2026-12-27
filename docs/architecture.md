@@ -27,7 +27,8 @@
 - [M3 — MVP Layout & HiDPI Canvas Renderer](./m3-layout-canvas.md) *(Complete)*
 - [M4 — Rich Formatting, Lists & Inline Media](./m4-lists-media.md) *(Complete)*
 - [M5 — Tables, Headers & Footers](./m5-tables-headers.md) *(Complete)*
-- M6 — Advanced Layout & Fidelity *(Next)*
+- [M6 — Advanced Layout & Fidelity](./m6-advanced-layout.md) *(Complete)*
+- M7 — Polish, Interaction & Packaging *(Next)*
 - M3 — MVP Layout & HiDPI Canvas Renderer
 - M4 — Rich Formatting, Lists & Inline Media
 - M5 — Tables, Headers & Footers

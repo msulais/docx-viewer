@@ -331,17 +331,59 @@ const SAMPLE_ENTRIES: readonly SampleEntry[] = [
 			<w:r><w:t>Dynamic PAGE and NUMPAGES fields resolve automatically during pagination.</w:t></w:r>
 		</w:p>
 		<w:p>
-			<w:pPr><w:pageBreakBefore/><w:pStyle w:val="Heading2"/></w:pPr>
-			<w:r><w:t>Page 2 — Running Header &amp; Footer Check</w:t></w:r>
+			<w:pPr>
+				<w:sectPr>
+					<w:headerReference w:type="default" r:id="rId6"/>
+					<w:footerReference w:type="default" r:id="rId7"/>
+					<w:pgSz w:w="12240" w:h="15840"/>
+					<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/>
+				</w:sectPr>
+			</w:pPr>
 		</w:p>
 		<w:p>
-			<w:r><w:t>Look at the footer below: Page 2 of 2 is computed automatically from the layout engine.</w:t></w:r>
+			<w:pPr><w:pStyle w:val="Heading2"/></w:pPr>
+			<w:r><w:t>Page 2 — Multi-Column &amp; Floating Wrap (M6)</w:t></w:r>
+		</w:p>
+		<w:p>
+			<w:r>
+				<w:drawing>
+					<wp:anchor behindDoc="0" distT="0" distB="63500" distL="0" distR="127000">
+						<wp:positionH relativeFrom="column"><wp:align>left</wp:align></wp:positionH>
+						<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>
+						<wp:extent cx="635000" cy="635000"/>
+						<wp:wrapSquare wrapText="bothSides"/>
+						<wp:docPr id="2" name="Anchored Badge" descr="Floating square-wrapped logo"/>
+						<a:graphic>
+							<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+								<pic:pic><pic:blipFill><a:blip r:embed="rId5"/></pic:blipFill></pic:pic>
+							</a:graphicData>
+						</a:graphic>
+					</wp:anchor>
+				</w:drawing>
+			</w:r>
+			<w:r><w:t>This paragraph demonstrates square text wrapping around an anchored DrawingML image inside a two-column magazine section. Notice how lines overlapping the graphic narrow automatically and return to full column width underneath it.</w:t></w:r>
+		</w:p>
+		<w:p>
+			<w:r><w:t>CJK punctuation stays attached cleanly: 「零依赖」DOCX 渲染引擎支持多栏排版、浮动图片与分页控制。</w:t><w:br w:type="column"/></w:r>
+		</w:p>
+		<w:p>
+			<w:pPr><w:pStyle w:val="Heading2"/></w:pPr>
+			<w:r><w:t>Column 2 — BiDi &amp; Pagination</w:t></w:r>
+		</w:p>
+		<w:p>
+			<w:pPr><w:bidi/><w:jc w:val="right"/></w:pPr>
+			<w:r><w:t>مرحبا بكم في عارض المستندات </w:t></w:r>
+			<w:r><w:rPr><w:b/></w:rPr><w:t>DOCX 2026</w:t></w:r>
+		</w:p>
+		<w:p>
+			<w:r><w:t>Explicit column breaks, keepNext heading protection, widowControl, and ODTTF embedded font loading are all active in Milestone 6.</w:t></w:r>
 		</w:p>
 		<w:sectPr>
 			<w:headerReference w:type="default" r:id="rId6"/>
 			<w:footerReference w:type="default" r:id="rId7"/>
 			<w:pgSz w:w="12240" w:h="15840"/>
 			<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/>
+			<w:cols w:num="2" w:space="540"/>
 		</w:sectPr>
 	</w:body>
 </w:document>`,

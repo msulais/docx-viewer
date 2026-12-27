@@ -1,4 +1,7 @@
 export {
+	AnchorHorizontalOrigin,
+	AnchorVerticalOrigin,
+	AnchorWrapMode,
 	BreakType,
 	CellVerticalAlign,
 	CellVerticalMerge,
@@ -10,6 +13,10 @@ export {
 	TableAlign,
 } from './document.ts'
 export type {
+	AnchoredImageNode,
+	AnchorHorizontalOriginValue,
+	AnchorVerticalOriginValue,
+	AnchorWrapModeValue,
 	BreakNode,
 	BreakTypeValue,
 	CellMargins,
@@ -19,6 +26,7 @@ export type {
 	DocumentSection,
 	DocxDocument,
 	DocxTheme,
+	EmbeddedFontAsset,
 	FieldKindValue,
 	FieldNode,
 	HeaderFooterContent,
@@ -49,6 +57,7 @@ export type {
 	HyperlinkHit,
 	LayoutBlock,
 	LayoutCellBorders,
+	LayoutFloatingImage,
 	LayoutFragment,
 	LayoutImageFragment,
 	LayoutLine,

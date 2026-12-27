@@ -6,6 +6,13 @@ export interface TextToken {
 	readonly breakAfter: boolean
 }
 
+const NO_BREAK_AFTER = new Set(['(', '[', '{', '“', '‘', '«', '（', '「', '『', '【', '《', '\u00a0', '\u202f', '\u2011'])
+const NO_BREAK_BEFORE = new Set([
+	'.', ',', '!', '?', ';', ':', ')', ']', '}', '”', '’', '»',
+	'。', '、', '，', '！', '？', '；', '：', '）', '」', '』', '】', '》',
+	'\u00a0', '\u202f', '\u2011',
+])
+
 function isCjkCodePoint(code: number): boolean {
 	return (
 		(code >= 0x4e00 && code <= 0x9fff) || // CJK Unified Ideographs
@@ -21,15 +28,18 @@ function isBreakableSpace(ch: string): boolean {
 }
 
 /**
- * Splits a run's text into word, whitespace, hyphen, and CJK tokens for greedy
- * line-breaking (lightweight subset of UAX #14).
+ * Splits a run's text into breakable tokens following key UAX #14 rules:
+ * - Breaks at ASCII spaces/tabs and after hyphens/soft hyphens
+ * - Keeps non-breaking spaces (`\u00A0`, `\u202F`) and non-breaking hyphens (`\u2011`) glued
+ * - Supports CJK ideographic breaks while keeping opening punctuation (LB14)
+ *   and closing/end punctuation (LB13) attached to adjacent characters
  */
 export function tokenizeForLineBreak(text: string): TextToken[] {
 	if (text.length === 0) {
 		return []
 	}
 
-	const tokens: TextToken[] = []
+	const rawTokens: TextToken[] = []
 	let i = 0
 	const len = text.length
 
@@ -40,7 +50,7 @@ export function tokenizeForLineBreak(text: string): TextToken[] {
 			while (i < len && isBreakableSpace(text[i]!)) {
 				i++
 			}
-			tokens.push({
+			rawTokens.push({
 				text: text.slice(start, i),
 				isWhitespace: true,
 				breakAfter: true,
@@ -50,11 +60,13 @@ export function tokenizeForLineBreak(text: string): TextToken[] {
 
 		const code = text.codePointAt(i)!
 		const charLen = code > 0xffff ? 2 : 1
+		const singleChar = text.slice(i, i + charLen)
+
 		if (isCjkCodePoint(code)) {
-			tokens.push({
-				text: text.slice(i, i + charLen),
+			rawTokens.push({
+				text: singleChar,
 				isWhitespace: false,
-				breakAfter: true,
+				breakAfter: !NO_BREAK_AFTER.has(singleChar),
 			})
 			i += charLen
 			continue
@@ -72,18 +84,39 @@ export function tokenizeForLineBreak(text: string): TextToken[] {
 			}
 			const step = currCode > 0xffff ? 2 : 1
 			i += step
-			// Allow breaking right after ASCII hyphen or soft hyphen.
 			if (curr === '-' || curr === '\u00ad') {
 				break
 			}
 		}
 
-		tokens.push({
-			text: text.slice(start, i),
+		const slice = text.slice(start, i)
+		const lastChar = slice[slice.length - 1] ?? ''
+		rawTokens.push({
+			text: slice,
 			isWhitespace: false,
-			breakAfter: true,
+			breakAfter: !NO_BREAK_AFTER.has(lastChar),
 		})
 	}
 
-	return tokens
+	// Merge adjacent non-whitespace tokens where UAX #14 forbids breaking (LB13 / LB14).
+	const merged: TextToken[] = []
+	for (const token of rawTokens) {
+		const prev = merged[merged.length - 1]
+		const firstChar = token.text[0] ?? ''
+		const forbidBreakBefore = !token.isWhitespace && NO_BREAK_BEFORE.has(firstChar)
+		const forbidBreakAfterPrev = prev !== undefined && !prev.isWhitespace && !prev.breakAfter
+
+		if (prev && !prev.isWhitespace && !token.isWhitespace && (forbidBreakBefore || forbidBreakAfterPrev)) {
+			merged[merged.length - 1] = {
+				text: prev.text + token.text,
+				isWhitespace: false,
+				breakAfter: token.breakAfter,
+			}
+		}
+		else {
+			merged.push(token)
+		}
+	}
+
+	return merged
 }

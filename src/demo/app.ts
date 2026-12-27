@@ -388,7 +388,7 @@ export function mountDemo(container: HTMLElement): void {
 
 	const handleLoadSample = async (): Promise<void> => {
 		const sampleBytes = await createSampleDocxBytes()
-		await loadBuffer('sample-m5.docx', sampleBytes)
+		await loadBuffer('sample-m6.docx', sampleBytes)
 	}
 
 	const toggleTheme = (): void => {
@@ -801,10 +801,10 @@ export function mountDemo(container: HTMLElement): void {
 		new BrElement('header', { className: 'demo-header' }, [
 			new BrElement('div', {}, [
 				new BrHeading({ level: BrHeading.Level.H1 }, [
-					'DOCX Viewer — M5 Tables, Headers & Canvas',
+					'DOCX Viewer — M6 Advanced Layout & Fidelity',
 				]),
 				new BrElement('p', { className: 'demo-subtitle' }, [
-					'Zero-dependency ZIP + OPC + Styles + Lists + Media + Tables + Headers/Footers on Canvas',
+					'Zero-dependency ZIP + OPC + Styles + Lists + Tables + Floats + Multi-Column + BiDi + ODTTF',
 				]),
 			]),
 			new BrElement('div', { className: 'demo-actions' }, [

@@ -5,6 +5,7 @@ import {
 	SectionBreakType,
 } from '../model/document.ts'
 import type {
+	AnchoredImageNode,
 	BreakTypeValue,
 	DocumentBlock,
 	DocumentSection,
@@ -27,7 +28,8 @@ import { OpcRelationshipKind } from '../opc/relationships.ts'
 import type { OpcRelationship } from '../opc/relationships.ts'
 import { getTextContent } from '../opc/xml.ts'
 import type { XmlElement } from '../opc/xml.ts'
-import { parseInlineDrawing } from './media.ts'
+import { loadEmbeddedFonts } from './fonts.ts'
+import { parseAnchoredDrawing, parseInlineDrawing } from './media.ts'
 import { NumberingRegistry, NumberingTracker } from './numbering.ts'
 import { StyleRegistry } from './styles.ts'
 import { parseTableElement } from './table.ts'
@@ -211,6 +213,7 @@ function parseRunInto(
 	referencedMedia: Set<string>,
 	hyperlink: HyperlinkTarget | undefined,
 	fieldState: ComplexFieldState,
+	anchors: AnchoredImageNode[],
 	out: InlineNode[],
 ): void {
 	const rPrEl = childByLocalName(rEl, 'rPr')
@@ -293,6 +296,13 @@ function parseRunInto(
 				referencedMedia.add(img.mediaId)
 				targetOut().push(img)
 			}
+			else {
+				const anchored = parseAnchoredDrawing(child, relsById, hyperlink)
+				if (anchored) {
+					referencedMedia.add(anchored.mediaId)
+					anchors.push(anchored)
+				}
+			}
 		}
 		else if (child.localName === 'AlternateContent') {
 			const choice = childByLocalName(child, 'Choice')
@@ -306,6 +316,13 @@ function parseRunInto(
 					flushText()
 					referencedMedia.add(img.mediaId)
 					targetOut().push(img)
+				}
+				else {
+					const anchored = parseAnchoredDrawing(drawing, relsById, hyperlink)
+					if (anchored) {
+						referencedMedia.add(anchored.mediaId)
+						anchors.push(anchored)
+					}
 				}
 			}
 		}
@@ -322,6 +339,7 @@ function parseParagraphInlineContainer(
 	referencedMedia: Set<string>,
 	hyperlink: HyperlinkTarget | undefined,
 	fieldState: ComplexFieldState,
+	anchors: AnchoredImageNode[],
 	out: InlineNode[],
 ): void {
 	for (const child of childrenByLocalName(container)) {
@@ -334,6 +352,7 @@ function parseParagraphInlineContainer(
 				referencedMedia,
 				hyperlink,
 				fieldState,
+				anchors,
 				out,
 			)
 		}
@@ -360,6 +379,7 @@ function parseParagraphInlineContainer(
 					referencedMedia,
 					hyperlink,
 					fieldState,
+					anchors,
 					out,
 				)
 			}
@@ -380,6 +400,7 @@ function parseParagraphInlineContainer(
 				referencedMedia,
 				target,
 				fieldState,
+				anchors,
 				out,
 			)
 		}
@@ -392,6 +413,7 @@ function parseParagraphInlineContainer(
 				referencedMedia,
 				hyperlink,
 				fieldState,
+				anchors,
 				out,
 			)
 		}
@@ -406,6 +428,7 @@ function parseParagraphInlineContainer(
 					referencedMedia,
 					hyperlink,
 					fieldState,
+					anchors,
 					out,
 				)
 			}
@@ -461,6 +484,7 @@ function parseParagraph(
 	}
 
 	const inlines: InlineNode[] = []
+	const anchors: AnchoredImageNode[] = []
 	const fieldState = createFieldState()
 	parseParagraphInlineContainer(
 		pEl,
@@ -470,6 +494,7 @@ function parseParagraph(
 		ctx.referencedMedia,
 		undefined,
 		fieldState,
+		anchors,
 		inlines,
 	)
 	if (fieldState.phase !== 'idle') {
@@ -477,12 +502,14 @@ function parseParagraph(
 	}
 
 	const sectionBreak = pPrEl ? childByLocalName(pPrEl, 'sectPr') : undefined
-	return {
-		block: listMarker
-			? { kind: 'paragraph', style, listMarker, inlines }
-			: { kind: 'paragraph', style, inlines },
-		sectionBreak,
+	const block: ParagraphBlock = {
+		kind: 'paragraph',
+		style,
+		...(listMarker ? { listMarker } : {}),
+		...(anchors.length > 0 ? { anchors } : {}),
+		inlines,
 	}
+	return { block, sectionBreak }
 }
 
 function collectContainerElements(container: XmlElement, out: XmlElement[]): void {
@@ -782,7 +809,10 @@ export async function parseDocx(
 		)
 	}
 
-	const media = await loadReferencedMedia(pkg, referencedMedia)
+	const [media, embeddedFonts] = await Promise.all([
+		loadReferencedMedia(pkg, referencedMedia),
+		loadEmbeddedFonts(pkg, mainDocPath),
+	])
 
 	return {
 		sections,
@@ -790,5 +820,6 @@ export async function parseDocx(
 		stylesCount: styles.size,
 		defaultTabStopPt,
 		media,
+		embeddedFonts,
 	}
 }

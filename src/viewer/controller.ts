@@ -3,7 +3,7 @@ import type { DocxDocument } from '../model/document.ts'
 import type { HyperlinkHit, LayoutPage, LayoutResult, TextMeasurer } from '../model/layout.ts'
 import { OpcPackage } from '../opc/package.ts'
 import { parseDocx, ptToCssPx } from '../ooxml/index.ts'
-import { DecodedImageCache, renderPageToCanvas } from '../render/index.ts'
+import { DecodedImageCache, EmbeddedFontManager, renderPageToCanvas } from '../render/index.ts'
 import { clientPointToPagePt, hitTestHyperlink } from './hit-test.ts'
 
 const MIN_ZOOM = 0.25
@@ -65,6 +65,7 @@ export class DocxViewer {
 	#document: DocxDocument | null = null
 	#layout: LayoutResult | null = null
 	#imageCache: DecodedImageCache | null = null
+	#fontManager: EmbeddedFontManager | null = null
 	#slots: PageSlot[] = []
 	#observer: IntersectionObserver | null = null
 	#currentPage = 1
@@ -130,7 +131,13 @@ export class DocxViewer {
 	): Promise<LayoutResult> {
 		const doc = isDocxDocument(input) ? input : await parseDocx(input)
 		this.#imageCache?.dispose()
-		this.#imageCache = await DecodedImageCache.fromMediaMap(doc.media)
+		this.#fontManager?.dispose()
+		const [imageCache, fontManager] = await Promise.all([
+			DecodedImageCache.fromMediaMap(doc.media),
+			EmbeddedFontManager.load(doc.embeddedFonts),
+		])
+		this.#imageCache = imageCache
+		this.#fontManager = fontManager
 		this.#document = doc
 		const result = layoutDocument(doc, this.#measurer)
 		this.#layout = result
@@ -344,6 +351,8 @@ export class DocxViewer {
 		this.disconnectObserver()
 		this.#imageCache?.dispose()
 		this.#imageCache = null
+		this.#fontManager?.dispose()
+		this.#fontManager = null
 		this.#slots = []
 		this.#document = null
 		this.#layout = null

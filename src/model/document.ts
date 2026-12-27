@@ -94,6 +94,68 @@ export const CellVerticalMerge = {
 /** Type of vertical cell merge values. */
 export type CellVerticalMergeValue = (typeof CellVerticalMerge)[keyof typeof CellVerticalMerge]
 
+/** Text-wrapping modes for anchored DrawingML drawings (`wp:anchor`). */
+export const AnchorWrapMode = {
+	None: 'none',
+	Square: 'square',
+	TopAndBottom: 'topAndBottom',
+} as const
+
+/** Type of anchored drawing wrap modes. */
+export type AnchorWrapModeValue = (typeof AnchorWrapMode)[keyof typeof AnchorWrapMode]
+
+/** Horizontal anchor reference frames (`ST_RelFromH`). */
+export const AnchorHorizontalOrigin = {
+	Column: 'column',
+	Margin: 'margin',
+	Page: 'page',
+} as const
+
+/** Type of horizontal anchor origin values. */
+export type AnchorHorizontalOriginValue =
+	(typeof AnchorHorizontalOrigin)[keyof typeof AnchorHorizontalOrigin]
+
+/** Vertical anchor reference frames (`ST_RelFromV`). */
+export const AnchorVerticalOrigin = {
+	Paragraph: 'paragraph',
+	Margin: 'margin',
+	Page: 'page',
+} as const
+
+/** Type of vertical anchor origin values. */
+export type AnchorVerticalOriginValue =
+	(typeof AnchorVerticalOrigin)[keyof typeof AnchorVerticalOrigin]
+
+/** Floating/anchored DrawingML picture (`<w:drawing><wp:anchor>...`) attached to a paragraph. */
+export interface AnchoredImageNode {
+	readonly mediaId: string
+	readonly widthPt: number
+	readonly heightPt: number
+	readonly altText: string
+	readonly behindDoc: boolean
+	readonly wrapMode: AnchorWrapModeValue
+	readonly horizontalOrigin: AnchorHorizontalOriginValue
+	readonly horizontalOffsetPt: number
+	readonly horizontalAlign?: 'left' | 'center' | 'right'
+	readonly verticalOrigin: AnchorVerticalOriginValue
+	readonly verticalOffsetPt: number
+	readonly verticalAlign?: 'top' | 'center' | 'bottom'
+	readonly distTopPt: number
+	readonly distBottomPt: number
+	readonly distLeftPt: number
+	readonly distRightPt: number
+	readonly hyperlink?: HyperlinkTarget
+}
+
+/** De-obfuscated embedded TrueType/OpenType font extracted from `word/fontTable.xml`. */
+export interface EmbeddedFontAsset {
+	readonly family: string
+	readonly weight: '400' | '700'
+	readonly style: 'normal' | 'italic'
+	readonly partPath: string
+	readonly bytes: Uint8Array
+}
+
 /** Resolved page margins in points (`pt`). */
 export interface PageMargins {
 	readonly topPt: number
@@ -185,11 +247,12 @@ export interface FieldNode {
 /** Discriminated union of inline content nodes inside a paragraph. */
 export type InlineNode = TextRunNode | TabNode | BreakNode | InlineImageNode | FieldNode
 
-/** A formatted paragraph block containing resolved style, optional list marker, and inlines. */
+/** A formatted paragraph block containing resolved style, optional list marker, anchors, and inlines. */
 export interface ParagraphBlock {
 	readonly kind: 'paragraph'
 	readonly style: ResolvedParagraphStyle
 	readonly listMarker?: ResolvedListMarker
+	readonly anchors?: readonly AnchoredImageNode[]
 	readonly inlines: readonly InlineNode[]
 }
 
@@ -299,4 +362,6 @@ export interface DocxDocument {
 	readonly defaultTabStopPt: number
 	/** Embedded media assets keyed by normalized OPC part path (`mediaId`). */
 	readonly media: ReadonlyMap<string, MediaAsset>
+	/** Embedded font binaries extracted and de-obfuscated from `word/fontTable.xml`. */
+	readonly embeddedFonts?: readonly EmbeddedFontAsset[]
 }

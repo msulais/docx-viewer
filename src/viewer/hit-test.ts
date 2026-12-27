@@ -1,4 +1,9 @@
-import type { HyperlinkHit, LayoutBlock, LayoutPage } from '../model/layout.ts'
+import type {
+	HyperlinkHit,
+	LayoutBlock,
+	LayoutFloatingImage,
+	LayoutPage,
+} from '../model/layout.ts'
 
 function hitTestBlocks(
 	blocks: readonly LayoutBlock[],
@@ -85,9 +90,41 @@ function hitTestBlocks(
 	return undefined
 }
 
+function hitTestFloats(
+	floats: readonly LayoutFloatingImage[] | undefined,
+	pageNumber: number,
+	xPt: number,
+	yPt: number,
+): HyperlinkHit | undefined {
+	if (!floats) {
+		return undefined
+	}
+	for (const flt of floats) {
+		if (!flt.hyperlink) {
+			continue
+		}
+		if (
+			xPt >= flt.xPt &&
+			xPt <= flt.xPt + flt.widthPt &&
+			yPt >= flt.yPt &&
+			yPt <= flt.yPt + flt.heightPt
+		) {
+			return {
+				pageNumber,
+				hyperlink: flt.hyperlink,
+				xPt: flt.xPt,
+				yPt: flt.yPt,
+				widthPt: flt.widthPt,
+				heightPt: flt.heightPt,
+			}
+		}
+	}
+	return undefined
+}
+
 /**
  * Finds the hyperlink fragment containing page-relative point `(xPt, yPt)` across
- * headers, body blocks (including inside tables), and footers.
+ * foreground floats, headers, body blocks (including inside tables), footers, and background floats.
  */
 export function hitTestHyperlink(
 	page: LayoutPage,
@@ -95,9 +132,11 @@ export function hitTestHyperlink(
 	yPt: number,
 ): HyperlinkHit | undefined {
 	return (
+		hitTestFloats(page.foregroundFloats, page.pageNumber, xPt, yPt) ??
 		hitTestBlocks(page.headerBlocks, page.pageNumber, xPt, yPt) ??
 		hitTestBlocks(page.blocks, page.pageNumber, xPt, yPt) ??
-		hitTestBlocks(page.footerBlocks, page.pageNumber, xPt, yPt)
+		hitTestBlocks(page.footerBlocks, page.pageNumber, xPt, yPt) ??
+		hitTestFloats(page.backgroundFloats, page.pageNumber, xPt, yPt)
 	)
 }
 

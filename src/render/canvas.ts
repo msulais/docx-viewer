@@ -1,6 +1,7 @@
 import { buildCanvasFont, getEffectiveFontSizePt } from '../layout/measurer.ts'
 import type {
 	LayoutBlock,
+	LayoutFloatingImage,
 	LayoutImageFragment,
 	LayoutPage,
 	LayoutParagraphBlock,
@@ -410,6 +411,27 @@ function drawLayoutBlock(
 	}
 }
 
+function drawFloatingImage(
+	ctx: CanvasRenderingContext2D,
+	flt: LayoutFloatingImage,
+	images: ReadonlyMap<string, CanvasImageSource> | undefined,
+): void {
+	drawImageFragment(
+		ctx,
+		{
+			kind: 'image',
+			xPt: flt.xPt,
+			yPt: flt.yPt,
+			widthPt: flt.widthPt,
+			heightPt: flt.heightPt,
+			mediaId: flt.mediaId,
+			altText: flt.altText,
+			hyperlink: flt.hyperlink,
+		},
+		images,
+	)
+}
+
 function drawMarginGuides(ctx: CanvasRenderingContext2D, page: LayoutPage): void {
 	const m = page.margins
 	ctx.save()
@@ -460,6 +482,12 @@ export function renderPageToCanvas(
 	ctx.fillStyle = bg
 	ctx.fillRect(0, 0, page.widthPt, page.heightPt)
 
+	if (page.backgroundFloats) {
+		for (const flt of page.backgroundFloats) {
+			drawFloatingImage(ctx, flt, options.images)
+		}
+	}
+
 	for (const block of page.headerBlocks) {
 		drawLayoutBlock(ctx, block, options.images, debugOverlay)
 	}
@@ -470,6 +498,12 @@ export function renderPageToCanvas(
 
 	for (const block of page.footerBlocks) {
 		drawLayoutBlock(ctx, block, options.images, debugOverlay)
+	}
+
+	if (page.foregroundFloats) {
+		for (const flt of page.foregroundFloats) {
+			drawFloatingImage(ctx, flt, options.images)
+		}
 	}
 
 	if (debugOverlay) {
