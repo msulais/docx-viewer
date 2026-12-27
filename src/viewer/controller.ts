@@ -5,6 +5,9 @@ import { OpcPackage } from '../opc/package.ts'
 import { parseDocx, ptToCssPx } from '../ooxml/index.ts'
 import { DecodedImageCache, EmbeddedFontManager, renderPageToCanvas } from '../render/index.ts'
 import { clientPointToPagePt, hitTestHyperlink } from './hit-test.ts'
+import { searchLayout } from './search.ts'
+import type { SearchHighlightRect, SearchMatch, SearchOptions } from './search.ts'
+import { renderTextLayer } from './text-layer.ts'
 
 const MIN_ZOOM = 0.25
 const MAX_ZOOM = 4
@@ -18,6 +21,8 @@ export interface DocxViewerOptions {
 	readonly zoom?: number
 	/** Draws margin, paragraph, and baseline guides on rendered pages. Defaults to `false`. */
 	readonly debugOverlay?: boolean
+	/** Enables a transparent selectable DOM text overlay for native copy/paste. Defaults to `true`. */
+	readonly textLayer?: boolean
 	/** Vertical gap between rendered pages in CSS pixels. Defaults to `20`. */
 	readonly pageGapPx?: number
 	/** Custom `TextMeasurer` override (defaults to `CanvasTextMeasurer`). */
@@ -35,7 +40,9 @@ interface PageSlot {
 	readonly page: LayoutPage
 	readonly wrapper: HTMLDivElement
 	readonly canvas: HTMLCanvasElement
+	readonly textLayerEl: HTMLDivElement
 	rendered: boolean
+	textLayerRendered: boolean
 	visible: boolean
 }
 
@@ -50,7 +57,8 @@ function isDocxDocument(input: unknown): input is DocxDocument {
 
 /**
  * High-level interactive Canvas DOCX viewer managing parsing, layout,
- * image decoding, HiDPI rendering, hyperlink interaction, zoom, and virtualization.
+ * embedded fonts, image decoding, HiDPI rendering, text selection, search,
+ * hyperlink interaction, zoom, and virtualization.
  */
 export class DocxViewer {
 	readonly #container: HTMLElement
@@ -62,6 +70,7 @@ export class DocxViewer {
 
 	#zoom: number
 	#debugOverlay: boolean
+	#textLayerEnabled: boolean
 	#document: DocxDocument | null = null
 	#layout: LayoutResult | null = null
 	#imageCache: DecodedImageCache | null = null
@@ -69,11 +78,14 @@ export class DocxViewer {
 	#slots: PageSlot[] = []
 	#observer: IntersectionObserver | null = null
 	#currentPage = 1
+	#searchMatches: SearchMatch[] = []
+	#activeMatchIndex = -1
 
 	constructor(options: DocxViewerOptions) {
 		this.#container = options.container
 		this.#zoom = this.clampZoom(options.zoom ?? 1)
 		this.#debugOverlay = options.debugOverlay ?? false
+		this.#textLayerEnabled = options.textLayer ?? true
 		this.#pageGapPx = options.pageGapPx ?? 20
 		this.#measurer = options.measurer ?? new CanvasTextMeasurer()
 		this.#onPageChange = options.onPageChange
@@ -125,6 +137,21 @@ export class DocxViewer {
 		return this.#debugOverlay
 	}
 
+	/** Whether the transparent selectable text layer is enabled. */
+	public get textLayer(): boolean {
+		return this.#textLayerEnabled
+	}
+
+	/** Current search matches from the latest `search()` call. */
+	public get searchMatches(): readonly SearchMatch[] {
+		return this.#searchMatches
+	}
+
+	/** 0-based index of the currently highlighted active search match, or `-1` when none. */
+	public get activeMatchIndex(): number {
+		return this.#activeMatchIndex
+	}
+
 	/** Loads a `.docx` binary buffer, `OpcPackage`, or pre-parsed `DocxDocument` and renders it. */
 	public async load(
 		input: ArrayBuffer | Uint8Array | OpcPackage | DocxDocument,
@@ -139,6 +166,8 @@ export class DocxViewer {
 		this.#imageCache = imageCache
 		this.#fontManager = fontManager
 		this.#document = doc
+		this.#searchMatches = []
+		this.#activeMatchIndex = -1
 		const result = layoutDocument(doc, this.#measurer)
 		this.#layout = result
 		this.#currentPage = result.totalPages > 0 ? 1 : 0
@@ -147,23 +176,31 @@ export class DocxViewer {
 		return result
 	}
 
-	private attachLinkHandlers(canvas: HTMLCanvasElement, page: LayoutPage): void {
-		canvas.addEventListener('mousemove', ev => {
+	private attachLinkHandlers(slot: PageSlot): void {
+		const { wrapper, canvas, page } = slot
+
+		wrapper.addEventListener('mousemove', ev => {
 			const { xPt, yPt } = clientPointToPagePt(canvas, ev.clientX, ev.clientY, page)
 			const hit = hitTestHyperlink(page, xPt, yPt)
 			if (hit) {
-				canvas.style.cursor = 'pointer'
-				canvas.title = hit.hyperlink.tooltip ?? hit.hyperlink.url ?? ''
+				wrapper.style.cursor = 'pointer'
+				wrapper.title = hit.hyperlink.tooltip ?? hit.hyperlink.url ?? ''
 			}
 			else {
-				canvas.style.cursor = ''
-				if (canvas.title) {
-					canvas.title = ''
+				wrapper.style.cursor = ''
+				if (wrapper.title) {
+					wrapper.title = ''
 				}
 			}
 		})
 
-		canvas.addEventListener('click', ev => {
+		wrapper.addEventListener('click', ev => {
+			// Do not trigger links while the user is finishing a drag text selection.
+			const sel = typeof window !== 'undefined' ? window.getSelection() : null
+			if (sel && !sel.isCollapsed && sel.toString().length > 0) {
+				return
+			}
+
 			const { xPt, yPt } = clientPointToPagePt(canvas, ev.clientX, ev.clientY, page)
 			const hit = hitTestHyperlink(page, xPt, yPt)
 			if (!hit) {
@@ -199,16 +236,26 @@ export class DocxViewer {
 
 			const canvas = document.createElement('canvas')
 			canvas.style.display = 'block'
-			this.attachLinkHandlers(canvas, page)
 			wrapper.appendChild(canvas)
+
+			const textLayerEl = document.createElement('div')
+			textLayerEl.style.position = 'absolute'
+			textLayerEl.style.inset = '0'
+			textLayerEl.style.overflow = 'hidden'
+			textLayerEl.style.lineHeight = '1'
+			textLayerEl.style.pointerEvents = this.#textLayerEnabled ? 'auto' : 'none'
+			wrapper.appendChild(textLayerEl)
 
 			const slot: PageSlot = {
 				page,
 				wrapper,
 				canvas,
+				textLayerEl,
 				rendered: false,
+				textLayerRendered: false,
 				visible: false,
 			}
+			this.attachLinkHandlers(slot)
 			this.applySlotSize(slot)
 			this.#slots.push(slot)
 			fragment.appendChild(wrapper)
@@ -263,13 +310,43 @@ export class DocxViewer {
 		slot.wrapper.style.height = `${cssH}px`
 	}
 
+	private getPageHighlights(pageNumber: number): SearchHighlightRect[] {
+		if (this.#searchMatches.length === 0) {
+			return []
+		}
+		const rects: SearchHighlightRect[] = []
+		for (const match of this.#searchMatches) {
+			if (match.pageNumber !== pageNumber) {
+				continue
+			}
+			const isActive = match.index === this.#activeMatchIndex
+			for (const r of match.rects) {
+				rects.push({ ...r, isActive })
+			}
+		}
+		return rects
+	}
+
 	private paintSlot(slot: PageSlot): void {
+		const highlights = this.getPageHighlights(slot.page.pageNumber)
 		renderPageToCanvas(slot.page, slot.canvas, {
 			zoom: this.#zoom,
 			debugOverlay: this.#debugOverlay,
 			images: this.#imageCache?.images,
+			highlights: highlights.length > 0 ? highlights : undefined,
 		})
 		slot.rendered = true
+
+		if (this.#textLayerEnabled && !slot.textLayerRendered) {
+			slot.textLayerEl.style.pointerEvents = 'auto'
+			renderTextLayer(slot.page, slot.textLayerEl, this.#zoom)
+			slot.textLayerRendered = true
+		}
+		else if (!this.#textLayerEnabled && slot.textLayerRendered) {
+			slot.textLayerEl.style.pointerEvents = 'none'
+			slot.textLayerEl.replaceChildren()
+			slot.textLayerRendered = false
+		}
 	}
 
 	private updateCurrentPageFromVisible(): void {
@@ -280,10 +357,13 @@ export class DocxViewer {
 		}
 	}
 
-	private repaintVisible(): void {
+	private repaintVisible(rebuildTextLayer: boolean): void {
 		for (const slot of this.#slots) {
 			this.applySlotSize(slot)
 			slot.rendered = false
+			if (rebuildTextLayer) {
+				slot.textLayerRendered = false
+			}
 			if (slot.visible) {
 				this.paintSlot(slot)
 			}
@@ -297,7 +377,7 @@ export class DocxViewer {
 			return
 		}
 		this.#zoom = clamped
-		this.repaintVisible()
+		this.repaintVisible(true)
 	}
 
 	/** Fits page 1 horizontally inside the container width and returns the applied zoom. */
@@ -319,7 +399,77 @@ export class DocxViewer {
 			return
 		}
 		this.#debugOverlay = enabled
-		this.repaintVisible()
+		this.repaintVisible(false)
+	}
+
+	/** Enables or disables the transparent selectable DOM text overlay. */
+	public setTextLayer(enabled: boolean): void {
+		if (enabled === this.#textLayerEnabled) {
+			return
+		}
+		this.#textLayerEnabled = enabled
+		for (const slot of this.#slots) {
+			slot.textLayerEl.style.pointerEvents = enabled ? 'auto' : 'none'
+			if (!enabled) {
+				slot.textLayerEl.replaceChildren()
+				slot.textLayerRendered = false
+			}
+			else if (slot.visible) {
+				renderTextLayer(slot.page, slot.textLayerEl, this.#zoom)
+				slot.textLayerRendered = true
+			}
+		}
+	}
+
+	/** Searches the document for `query`, highlights all matches, and scrolls to the first match. */
+	public search(query: string, options?: SearchOptions): readonly SearchMatch[] {
+		if (!this.#layout || query.length === 0) {
+			this.clearSearch()
+			return []
+		}
+		this.#searchMatches = searchLayout(this.#layout, query, options)
+		this.#activeMatchIndex = this.#searchMatches.length > 0 ? 0 : -1
+		this.repaintVisible(false)
+		if (this.#activeMatchIndex >= 0) {
+			const first = this.#searchMatches[0]!
+			this.scrollToPage(first.pageNumber)
+		}
+		return this.#searchMatches
+	}
+
+	/** Advances to the next search match (wrapping around) and scrolls its page into view. */
+	public nextMatch(): SearchMatch | undefined {
+		if (this.#searchMatches.length === 0) {
+			return undefined
+		}
+		this.#activeMatchIndex = (this.#activeMatchIndex + 1) % this.#searchMatches.length
+		const match = this.#searchMatches[this.#activeMatchIndex]!
+		this.repaintVisible(false)
+		this.scrollToPage(match.pageNumber)
+		return match
+	}
+
+	/** Moves to the previous search match (wrapping around) and scrolls its page into view. */
+	public prevMatch(): SearchMatch | undefined {
+		if (this.#searchMatches.length === 0) {
+			return undefined
+		}
+		this.#activeMatchIndex =
+			(this.#activeMatchIndex - 1 + this.#searchMatches.length) % this.#searchMatches.length
+		const match = this.#searchMatches[this.#activeMatchIndex]!
+		this.repaintVisible(false)
+		this.scrollToPage(match.pageNumber)
+		return match
+	}
+
+	/** Clears all active search highlights from the viewer. */
+	public clearSearch(): void {
+		if (this.#searchMatches.length === 0 && this.#activeMatchIndex === -1) {
+			return
+		}
+		this.#searchMatches = []
+		this.#activeMatchIndex = -1
+		this.repaintVisible(false)
 	}
 
 	/** Smoothly scrolls the specified 1-based page into view. */
@@ -346,7 +496,7 @@ export class DocxViewer {
 		}
 	}
 
-	/** Releases observers, decoded image bitmaps, and rendered DOM nodes. */
+	/** Releases observers, decoded image bitmaps, embedded fonts, and rendered DOM nodes. */
 	public dispose(): void {
 		this.disconnectObserver()
 		this.#imageCache?.dispose()
@@ -356,6 +506,8 @@ export class DocxViewer {
 		this.#slots = []
 		this.#document = null
 		this.#layout = null
+		this.#searchMatches = []
+		this.#activeMatchIndex = -1
 		this.#viewport.replaceChildren()
 	}
 }

@@ -1,0 +1,32 @@
+{
+	"name": "@biru/docx-viewer",
+	"version": "0.1.0",
+	"license": "MIT",
+	"exports": {
+		".": "./src/index.ts",
+		"./editor": "./src/editor/index.ts",
+		"./opc": "./src/opc/index.ts",
+		"./zip": "./src/zip/index.ts"
+	},
+	"publish": {
+		"include": [
+			"README.md",
+			"docs/**/*.md",
+			"src/index.ts",
+			"src/zip/**/*.ts",
+			"src/opc/**/*.ts",
+			"src/model/**/*.ts",
+			"src/ooxml/**/*.ts",
+			"src/layout/**/*.ts",
+			"src/render/**/*.ts",
+			"src/viewer/**/*.ts",
+			"src/editor/**/*.ts"
+		],
+		"exclude": [
+			"src/demo/**",
+			"src/main.ts",
+			"tests/**",
+			"refs/**"
+		]
+	}
+}

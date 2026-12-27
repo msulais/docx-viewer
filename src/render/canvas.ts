@@ -12,6 +12,7 @@ import type {
 import { BorderStyle, UnderlineStyle } from '../model/style.ts'
 import type { BorderSpec } from '../model/style.ts'
 import { ptToCssPx } from '../ooxml/units.ts'
+import type { SearchHighlightRect } from '../viewer/search.ts'
 
 const PT_TO_PX = 96 / 72
 
@@ -27,6 +28,8 @@ export interface CanvasRenderOptions {
 	readonly debugOverlay?: boolean
 	/** Optional decoded image sources keyed by `mediaId` for painting inline pictures. */
 	readonly images?: ReadonlyMap<string, CanvasImageSource>
+	/** Optional search highlight rectangles painted over the page. */
+	readonly highlights?: readonly SearchHighlightRect[]
 }
 
 function drawBorderStroke(
@@ -504,6 +507,22 @@ export function renderPageToCanvas(
 		for (const flt of page.foregroundFloats) {
 			drawFloatingImage(ctx, flt, options.images)
 		}
+	}
+
+	if (options.highlights && options.highlights.length > 0) {
+		ctx.save()
+		for (const rect of options.highlights) {
+			ctx.fillStyle = rect.isActive
+				? 'rgba(249, 115, 22, 0.45)'
+				: 'rgba(250, 204, 21, 0.42)'
+			ctx.fillRect(rect.xPt, rect.yPt, rect.widthPt, rect.heightPt)
+			if (rect.isActive) {
+				ctx.strokeStyle = 'rgba(234, 88, 12, 0.9)'
+				ctx.lineWidth = 0.8
+				ctx.strokeRect(rect.xPt, rect.yPt, rect.widthPt, rect.heightPt)
+			}
+		}
+		ctx.restore()
 	}
 
 	if (debugOverlay) {

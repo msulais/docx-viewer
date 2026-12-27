@@ -1,3 +1,6 @@
 export { DocxViewer } from './controller.ts'
 export type { DocxViewerOptions } from './controller.ts'
 export { clientPointToPagePt, hitTestHyperlink } from './hit-test.ts'
+export { searchLayout } from './search.ts'
+export type { SearchHighlightRect, SearchMatch, SearchOptions, SearchRect } from './search.ts'
+export { renderTextLayer } from './text-layer.ts'

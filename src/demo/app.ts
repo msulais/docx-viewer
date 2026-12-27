@@ -230,8 +230,12 @@ export function mountDemo(container: HTMLElement): void {
 
 	const zoom = new State<number>(1)
 	const debugOverlay = new State<boolean>(false)
+	const textLayerEnabled = new State<boolean>(true)
 	const currentPage = new State<number>(1)
 	const totalPages = new State<number>(0)
+	const searchQuery = new State<string>('')
+	const searchCount = new State<number>(0)
+	const searchActiveIndex = new State<number>(-1)
 
 	const injectText = new State<string>('Injected paragraph from docx-viewer/editor')
 	const injectBold = new State<boolean>(true)
@@ -343,6 +347,9 @@ export function mountDemo(container: HTMLElement): void {
 		modifiedCount.set(0)
 		currentPage.set(1)
 		totalPages.set(0)
+		searchQuery.set('')
+		searchCount.set(0)
+		searchActiveIndex.set(-1)
 
 		try {
 			const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer)
@@ -388,7 +395,20 @@ export function mountDemo(container: HTMLElement): void {
 
 	const handleLoadSample = async (): Promise<void> => {
 		const sampleBytes = await createSampleDocxBytes()
-		await loadBuffer('sample-m6.docx', sampleBytes)
+		await loadBuffer('sample-docx-viewer.docx', sampleBytes)
+	}
+
+	const runSearch = (query: string): void => {
+		searchQuery.set(query)
+		if (!activeViewer || query.trim().length === 0) {
+			activeViewer?.clearSearch()
+			searchCount.set(0)
+			searchActiveIndex.set(-1)
+			return
+		}
+		const matches = activeViewer.search(query)
+		searchCount.set(matches.length)
+		searchActiveIndex.set(activeViewer.activeMatchIndex)
 	}
 
 	const toggleTheme = (): void => {
@@ -492,6 +512,68 @@ export function mountDemo(container: HTMLElement): void {
 								),
 							]),
 							new BrElement('div', { className: 'demo-toolbar-group' }, [
+								new BrInput({
+									value: searchQuery,
+									placeholder: 'Find in document…',
+									size: BrInput.Size.Small,
+									style: { width: '170px' },
+									inputEvents: {
+										input: ev => {
+											const target = ev.target as HTMLInputElement
+											runSearch(target.value)
+										},
+									},
+								}),
+								new BrButton(
+									{
+										variant: [BrButton.Variant.Outlined],
+										size: BrButton.Size.Small,
+										events: {
+											click: () => {
+												activeViewer?.prevMatch()
+												searchActiveIndex.set(activeViewer?.activeMatchIndex ?? -1)
+											},
+										},
+									},
+									['↑'],
+								),
+								new BrButton(
+									{
+										variant: [BrButton.Variant.Outlined],
+										size: BrButton.Size.Small,
+										events: {
+											click: () => {
+												activeViewer?.nextMatch()
+												searchActiveIndex.set(activeViewer?.activeMatchIndex ?? -1)
+											},
+										},
+									},
+									['↓'],
+								),
+								new BrElement('span', { className: 'demo-toolbar-label' }, [
+									State.computed(() => {
+										if (searchQuery.value.trim().length === 0) {
+											return ''
+										}
+										if (searchCount.value === 0) {
+											return '0 / 0'
+										}
+										return `${searchActiveIndex.value + 1} / ${searchCount.value}`
+									}),
+								]),
+							]),
+							new BrElement('div', { className: 'demo-toolbar-group' }, [
+								new BrCheckBox(
+									{
+										checked: textLayerEnabled,
+										events: {
+											change: () => {
+												activeViewer?.setTextLayer(textLayerEnabled.value)
+											},
+										},
+									},
+									['Text Select'],
+								),
 								new BrCheckBox(
 									{
 										checked: debugOverlay,
@@ -513,6 +595,7 @@ export function mountDemo(container: HTMLElement): void {
 									container: host,
 									zoom: zoom.value,
 									debugOverlay: debugOverlay.value,
+									textLayer: textLayerEnabled.value,
 									onPageChange: (page, total) => {
 										currentPage.set(page)
 										totalPages.set(total)
@@ -521,6 +604,9 @@ export function mountDemo(container: HTMLElement): void {
 								activeViewer = viewer
 								void viewer.load(doc).then(res => {
 									totalPages.set(res.totalPages)
+									if (searchQuery.value.trim().length > 0) {
+										runSearch(searchQuery.value)
+									}
 								})
 							},
 							onRemove: () => {
@@ -801,10 +887,10 @@ export function mountDemo(container: HTMLElement): void {
 		new BrElement('header', { className: 'demo-header' }, [
 			new BrElement('div', {}, [
 				new BrHeading({ level: BrHeading.Level.H1 }, [
-					'DOCX Viewer — M6 Advanced Layout & Fidelity',
+					'DOCX Viewer — Zero-Dependency Canvas Engine',
 				]),
 				new BrElement('p', { className: 'demo-subtitle' }, [
-					'Zero-dependency ZIP + OPC + Styles + Lists + Tables + Floats + Multi-Column + BiDi + ODTTF',
+					'v0.1.0 · ZIP + OPC + Styles + Lists + Tables + Floats + Search + Selectable Text + Editor',
 				]),
 			]),
 			new BrElement('div', { className: 'demo-actions' }, [
