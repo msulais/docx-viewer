@@ -49,6 +49,7 @@ downloadDocx(await editor.toBlob(), 'updated.docx')
 | :--- | :--- |
 | `docx-viewer` | Core `DocxViewer`, `parseDocx`, `layoutDocument`, `renderPageToCanvas`, `searchLayout` |
 | `docx-viewer/editor` | `DocxEditor`, `serializeXml`, `downloadDocx` |
+| `docx-viewer/pdf` | `exportDocxToPdf`, `exportLayoutToPdf`, `exportVectorPdf`, `exportRasterPdf`, `downloadPdf` |
 | `docx-viewer/opc` | `OpcPackage`, `parseXml`, relationship resolvers |
 | `docx-viewer/zip` | `ZipArchive`, `ZipWriter`, `inflateRaw`, `deflateRaw`, `computeCrc32` |
 

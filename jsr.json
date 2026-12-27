@@ -5,6 +5,7 @@
 	"exports": {
 		".": "./src/index.ts",
 		"./editor": "./src/editor/index.ts",
+		"./pdf": "./src/pdf/index.ts",
 		"./opc": "./src/opc/index.ts",
 		"./zip": "./src/zip/index.ts"
 	},
@@ -20,7 +21,8 @@
 			"src/layout/**/*.ts",
 			"src/render/**/*.ts",
 			"src/viewer/**/*.ts",
-			"src/editor/**/*.ts"
+			"src/editor/**/*.ts",
+			"src/pdf/**/*.ts"
 		],
 		"exclude": [
 			"src/demo/**",

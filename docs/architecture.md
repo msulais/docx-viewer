@@ -16,6 +16,7 @@
 | :--- | :--- | :--- |
 | `docx-viewer` | `src/index.ts` | Core Canvas DOCX viewer (zero dependencies) |
 | `docx-viewer/editor` | `src/editor/` | Optional round-trip editing, text injection, XML serialization, `.docx` export |
+| `docx-viewer/pdf` | `src/pdf/` | Optional zero-dependency DOCX-to-PDF exporter (`vector` and HiDPI `raster` modes) |
 | `docx-viewer/opc` | `src/opc/` | OPC container (`[Content_Types].xml`, `.rels`) & lightweight XML parser |
 | `docx-viewer/zip` | `src/zip/` | Zero-dependency `ZipArchive` & `ZipWriter` (`DecompressionStream` / `CompressionStream`) |
 

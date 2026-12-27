@@ -17,6 +17,7 @@ import {
 import type { BrConfigTheme } from '@biru/biru-ui'
 import { DocxEditor, downloadDocx } from '../editor/index.ts'
 import { DocxViewer, OpcPackage, parseDocx, ZipCompressionMethod } from '../index.ts'
+import { downloadPdf, exportLayoutToPdf, PdfExportMode } from '../pdf/index.ts'
 import type {
 	DocumentBlock,
 	DocxDocument,
@@ -584,6 +585,75 @@ export function mountDemo(container: HTMLElement): void {
 										},
 									},
 									['Debug Guides'],
+								),
+								new BrButton(
+									{
+										variant: [BrButton.Variant.Outlined],
+										size: BrButton.Size.Small,
+										events: {
+											click: () => {
+												void (async () => {
+													if (!activeViewer?.layout) {
+														return
+													}
+													try {
+														errorMessage.set(null)
+														const pdfBytes = await exportLayoutToPdf(
+															activeViewer.layout,
+															doc,
+															{
+																mode: PdfExportMode.Vector,
+																useLocalFonts: true,
+																title: state.fileName,
+															},
+														)
+														const baseName = state.fileName.replace(/\.docx$/i, '')
+														downloadPdf(pdfBytes, `${baseName}-vector.pdf`)
+													}
+													catch (err) {
+														const msg = err instanceof Error ? err.message : String(err)
+														errorMessage.set(`Vector PDF export failed: ${msg}`)
+													}
+												})()
+											},
+										},
+									},
+									['PDF (Vector)'],
+								),
+								new BrButton(
+									{
+										variant: [BrButton.Variant.Filled],
+										size: BrButton.Size.Small,
+										events: {
+											click: () => {
+												void (async () => {
+													if (!activeViewer?.layout) {
+														return
+													}
+													try {
+														errorMessage.set(null)
+														const pdfBytes = await exportLayoutToPdf(
+															activeViewer.layout,
+															doc,
+															{
+																mode: PdfExportMode.Raster,
+																scale: 3,
+																searchableText: true,
+																title: state.fileName,
+															},
+														)
+														const baseName = state.fileName.replace(/\.docx$/i, '')
+														downloadPdf(pdfBytes, `${baseName}-hidpi.pdf`)
+													}
+													catch (err) {
+														const msg = err instanceof Error ? err.message : String(err)
+														errorMessage.set(`HiDPI PDF export failed: ${msg}`)
+													}
+												})()
+											},
+										},
+									},
+									['PDF (HiDPI)'],
 								),
 							]),
 						]),
