@@ -52,14 +52,3 @@ downloadDocx(await editor.toBlob(), 'updated.docx')
 | `docx-viewer/pdf` | `exportDocxToPdf`, `exportLayoutToPdf`, `exportVectorPdf`, `exportRasterPdf`, `downloadPdf` |
 | `docx-viewer/opc` | `OpcPackage`, `parseXml`, relationship resolvers |
 | `docx-viewer/zip` | `ZipArchive`, `ZipWriter`, `inflateRaw`, `deflateRaw`, `computeCrc32` |
-
-## Development
-
-```bash
-bun install
-bun test
-bun run dev
-bun run build
-```
-
-See [docs/architecture.md](./docs/architecture.md) for detailed module and milestone documentation.

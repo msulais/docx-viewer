@@ -11,6 +11,7 @@
 	},
 	"publish": {
 		"include": [
+			"LICENSE",
 			"README.md",
 			"docs/**/*.md",
 			"src/index.ts",
