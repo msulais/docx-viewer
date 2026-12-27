@@ -1,0 +1,5 @@
+export { DOCX_MIME_TYPE, DocxEditor } from './docx-editor.ts'
+export type { InjectParagraphOptions, ReplaceTextResult } from './docx-editor.ts'
+export { downloadDocx } from './download.ts'
+export { escapeXmlAttr, escapeXmlText, serializeXml } from './xml-serializer.ts'
+export type { SerializeXmlOptions } from './xml-serializer.ts'
