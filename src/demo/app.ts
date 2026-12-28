@@ -16,6 +16,7 @@ import {
 } from '@biru/biru-ui'
 import type { BrConfigTheme } from '@biru/biru-ui'
 import { DocxEditor, downloadDocx } from '../editor/index.ts'
+import type { PlaceholderMatch } from '../editor/index.ts'
 import { DocxViewer, OpcPackage, parseDocx, ZipCompressionMethod } from '../index.ts'
 import { downloadPdf, exportLayoutToPdf, PdfExportMode } from '../pdf/index.ts'
 import type {
@@ -243,6 +244,17 @@ export function mountDemo(container: HTMLElement): void {
 	const injectItalic = new State<boolean>(false)
 	const findText = new State<string>('{{role}}')
 	const replaceWith = new State<string>('Developer')
+	const placeholders = new State<readonly PlaceholderMatch[]>([])
+	const placeholderDrafts = new Map<string, string>()
+
+	const syncPlaceholders = async (editor: DocxEditor): Promise<void> => {
+		try {
+			placeholders.set(await editor.findPlaceholders())
+		}
+		catch {
+			placeholders.set([])
+		}
+	}
 
 	let activeImageUrl: string | null = null
 	let activeViewer: DocxViewer | null = null
@@ -315,6 +327,8 @@ export function mountDemo(container: HTMLElement): void {
 	}
 
 	const refreshAfterEdit = async (state: LoadedPackageState): Promise<void> => {
+		modifiedCount.set(state.editor.modifiedParts.size)
+		await syncPlaceholders(state.editor)
 		const targetPath = selectedPath.value ?? state.mainDocumentPath
 		if (targetPath) {
 			const match = state.parts.find(p => p.path.toLowerCase() === targetPath.toLowerCase())
@@ -346,6 +360,8 @@ export function mountDemo(container: HTMLElement): void {
 		selectedPath.set(null)
 		parsedDoc.set(null)
 		modifiedCount.set(0)
+		placeholders.set([])
+		placeholderDrafts.clear()
 		currentPage.set(1)
 		totalPages.set(0)
 		searchQuery.set('')
@@ -386,6 +402,7 @@ export function mountDemo(container: HTMLElement): void {
 			if (defaultPart) {
 				await selectPart(editor, defaultPart)
 			}
+			await syncPlaceholders(editor)
 		}
 		catch (err) {
 			loaded.set(null)
@@ -856,9 +873,9 @@ export function mountDemo(container: HTMLElement): void {
 												findText.value,
 												replaceWith.value,
 											)
-											modifiedCount.set(state.editor.modifiedParts.size)
+											const partCount = Object.keys(res.byPart).length
 											editorStatus.set(
-												`Replaced ${res.replacements} occurrence(s) of "${findText.value}".`,
+												`Replaced ${res.replacements} occurrence(s) of "${findText.value}" across ${partCount} part(s).`,
 											)
 											await refreshAfterEdit(state)
 										}
@@ -873,6 +890,91 @@ export function mountDemo(container: HTMLElement): void {
 						['Replace All'],
 					),
 				]),
+				new BrCard({ variant: BrCard.Variant.Outlined, className: 'demo-editor-card' }, [
+					new BrHeading({ level: BrHeading.Level.H3 }, [
+						'Template Placeholders (Mail Merge)',
+					]),
+					new BrIf(
+						State.computed(() => placeholders.value.length > 0),
+						{
+							fallback: () => [
+								new BrElement('p', { className: 'demo-subtitle' }, [
+									'No {{placeholder}} tokens found across document, headers, footers, footnotes, or endnotes.',
+								]),
+							],
+						},
+						() => [
+							new BrFor(placeholders, { key: p => p.key }, itemState => {
+								const match = itemState.value
+								const initial = placeholderDrafts.get(match.key) ?? ''
+								return new BrElement('div', { className: 'demo-field' }, [
+									new BrElement('div', { className: 'demo-ir-badges' }, [
+										new BrElement('span', { className: 'demo-field-label demo-mono' }, [
+											match.raw,
+										]),
+										new BrElement('span', { className: 'demo-badge' }, [
+											`×${match.count}`,
+										]),
+										...match.scopes.map(
+											scope => new BrElement('span', { className: 'demo-badge' }, [scope]),
+										),
+									]),
+									new BrElement('textarea', {
+										className: 'demo-textarea',
+										attributes: {
+											rows: '2',
+											placeholder: `Value for ${match.key} (Enter for multiline <w:br/>)`,
+										},
+										onCreate: el => {
+											const textarea = el as HTMLTextAreaElement
+											textarea.value = initial
+										},
+										events: {
+											input: ev => {
+												const target = ev.target as HTMLTextAreaElement
+												placeholderDrafts.set(match.key, target.value)
+											},
+										},
+									}),
+								])
+							}),
+							new BrButton(
+								{
+									variant: [BrButton.Variant.Filled],
+									events: {
+										click: () => {
+											void (async () => {
+												try {
+													errorMessage.set(null)
+													const batch: Record<string, string> = {}
+													for (const match of placeholders.value) {
+														const value = placeholderDrafts.get(match.key)
+														if (value !== undefined && value.length > 0) {
+															for (const token of match.rawTokens) {
+																batch[token] = value
+															}
+														}
+													}
+													const res = await state.editor.replaceAll(batch)
+													const partCount = Object.keys(res.byPart).length
+													editorStatus.set(
+														`Merged ${res.replacements} placeholder(s) across ${partCount} part(s).`,
+													)
+													await refreshAfterEdit(state)
+												}
+												catch (err) {
+													const msg = err instanceof Error ? err.message : String(err)
+													errorMessage.set(`Mail merge failed: ${msg}`)
+												}
+											})()
+										},
+									},
+								},
+								['Merge All Placeholders'],
+							),
+						],
+					),
+				]),
 			]),
 			new BrCard({ variant: BrCard.Variant.Outlined, className: 'demo-export-bar' }, [
 				new BrElement('div', {}, [
@@ -884,31 +986,50 @@ export function mountDemo(container: HTMLElement): void {
 						),
 					]),
 				]),
-				new BrButton(
-					{
-						variant: [BrButton.Variant.Filled],
-						events: {
-							click: () => {
-								void (async () => {
-									try {
+				new BrElement('div', { className: 'demo-actions' }, [
+					new BrButton(
+						{
+							variant: [BrButton.Variant.Outlined],
+							events: {
+								click: () => {
+									void (async () => {
 										errorMessage.set(null)
-										const blob = await state.editor.toBlob()
-										const baseName = state.fileName.replace(/\.docx$/i, '')
-										downloadDocx(blob, `${baseName}-edited.docx`)
-										editorStatus.set(
-											`Downloaded ${baseName}-edited.docx (${formatBytes(blob.size)}).`,
-										)
-									}
-									catch (err) {
-										const msg = err instanceof Error ? err.message : String(err)
-										errorMessage.set(`Export failed: ${msg}`)
-									}
-								})()
+										state.editor.reset()
+										placeholderDrafts.clear()
+										editorStatus.set('Reset all staged edits back to original document.')
+										await refreshAfterEdit(state)
+									})()
+								},
 							},
 						},
-					},
-					['Download .docx'],
-				),
+						['Reset Edits'],
+					),
+					new BrButton(
+						{
+							variant: [BrButton.Variant.Filled],
+							events: {
+								click: () => {
+									void (async () => {
+										try {
+											errorMessage.set(null)
+											const blob = await state.editor.toBlob()
+											const baseName = state.fileName.replace(/\.docx$/i, '')
+											downloadDocx(blob, `${baseName}-edited.docx`)
+											editorStatus.set(
+												`Downloaded ${baseName}-edited.docx (${formatBytes(blob.size)}).`,
+											)
+										}
+										catch (err) {
+											const msg = err instanceof Error ? err.message : String(err)
+											errorMessage.set(`Export failed: ${msg}`)
+										}
+									})()
+								},
+							},
+						},
+						['Download .docx'],
+					),
+				]),
 			]),
 			new BrIf(editorStatus, { keyed: true }, msg => [
 				new BrElement('div', { className: 'demo-status' }, [msg]),

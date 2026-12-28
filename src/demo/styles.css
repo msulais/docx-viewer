@@ -219,6 +219,19 @@ body,
 	opacity: 0.8;
 }
 
+.demo-textarea {
+	width: 100%;
+	box-sizing: border-box;
+	padding: 8px 10px;
+	border-radius: 6px;
+	border: 1px solid rgba(128, 128, 128, 0.35);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-size: 0.86rem;
+	resize: vertical;
+}
+
 .demo-checkbox-row {
 	display: flex;
 	gap: 16px;

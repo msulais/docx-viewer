@@ -3,19 +3,33 @@ import {
 	normalizePartPath,
 	OpcError,
 	OpcPackage,
+	OpcRelationshipKind,
 	parseXml,
 } from '../opc/index.ts'
-import type { XmlAttribute, XmlElement, XmlNode } from '../opc/index.ts'
+import type { OpcRelationshipKindValue, XmlAttribute, XmlElement, XmlNode } from '../opc/index.ts'
 import { ZipCompressionMethod, ZipWriter } from '../zip/index.ts'
 import type { ZipCompressionMethodValue } from '../zip/index.ts'
 import { serializeXml } from './xml-serializer.ts'
 
 const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace'
 const DEFAULT_WML_NAMESPACE = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+const STRICT_WML_NAMESPACE = 'http://purl.oclc.org/ooxml/wordprocessingml/main'
 
 /** Standard MIME type for WordprocessingML `.docx` files. */
 export const DOCX_MIME_TYPE =
 	'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+/** WordprocessingML story scopes scanned during template extraction and replacement. */
+export const StoryScope = {
+	Document: 'document',
+	Header: 'header',
+	Footer: 'footer',
+	Footnotes: 'footnotes',
+	Endnotes: 'endnotes',
+} as const
+
+/** Type of `StoryScope` values. */
+export type StoryScopeValue = (typeof StoryScope)[keyof typeof StoryScope]
 
 /** Formatting and placement options for `DocxEditor.appendParagraph`. */
 export interface InjectParagraphOptions {
@@ -29,15 +43,102 @@ export interface InjectParagraphOptions {
 	readonly position?: 'start' | 'end'
 }
 
-/** Result returned by `DocxEditor.replaceText`. */
+/** Story part selection options shared by text replacement and placeholder extraction. */
+export interface StoryPartsOptions {
+	/** Include linked header parts (`word/header*.xml`). Defaults to `true`. */
+	readonly includeHeaders?: boolean
+	/** Include linked footer parts (`word/footer*.xml`). Defaults to `true`. */
+	readonly includeFooters?: boolean
+	/** Include linked footnotes part (`word/footnotes.xml`). Defaults to `true`. */
+	readonly includeFootnotes?: boolean
+	/** Include linked endnotes part (`word/endnotes.xml`). Defaults to `true`. */
+	readonly includeEndnotes?: boolean
+}
+
+/** Options for `DocxEditor.replaceText` and `DocxEditor.replaceAll`. */
+export interface ReplaceTextOptions extends StoryPartsOptions {
+	/**
+	 * Converts `\n` (and `\r\n`) in replacement values into WordprocessingML `<w:br/>`
+	 * line breaks interleaved with `<w:t>` elements inside the run. Defaults to `true`.
+	 */
+	readonly preserveLineBreaks?: boolean
+}
+
+/** Result returned by `DocxEditor.replaceText` and `DocxEditor.replaceAll`. */
 export interface ReplaceTextResult {
+	/** Total number of replacements performed across all scanned parts. */
 	readonly replacements: number
+	/** Replacement count per modified OPC part path. */
+	readonly byPart: Readonly<Record<string, number>>
+}
+
+/** Options for `DocxEditor.findPlaceholders` and `extractPlaceholders`. */
+export interface FindPlaceholdersOptions extends StoryPartsOptions {
+	/**
+	 * Opening and closing literal delimiters for template tokens.
+	 * Defaults to `['{{', '}}']`. Ignored when `pattern` is provided.
+	 */
+	readonly delimiters?: readonly [open: string, close: string]
+	/**
+	 * Custom regular expression matched against each paragraph's concatenated run text.
+	 * Capturing group 1 (when present) is used as the inner key; otherwise the full match is used.
+	 */
+	readonly pattern?: RegExp
+	/**
+	 * Trims leading and trailing whitespace inside delimiters when deriving `key`.
+	 * Defaults to `true` (so `{{ name }}` yields `key: "name"` and `raw: "{{ name }}"`).
+	 */
+	readonly trimKey?: boolean
+}
+
+/** A unique template placeholder discovered across a `.docx` package. */
+export interface PlaceholderMatch {
+	/** Normalized placeholder key (e.g. `"name"` for `{{ name }}`). */
+	readonly key: string
+	/** Exact raw token text of the first occurrence (e.g. `"{{ name }}"`). */
+	readonly raw: string
+	/** All distinct raw token spellings seen for this key, in order of first appearance. */
+	readonly rawTokens: readonly string[]
+	/** Total number of occurrences across all scanned story parts. */
+	readonly count: number
+	/** Unique OPC part paths where this placeholder appeared, in order of first appearance. */
+	readonly parts: readonly string[]
+	/** Unique story scopes where this placeholder appeared, in order of first appearance. */
+	readonly scopes: readonly StoryScopeValue[]
 }
 
 interface StagedPart {
 	readonly path: string
 	readonly data: Uint8Array | string
 	readonly compressionMethod: ZipCompressionMethodValue
+}
+
+interface TargetStoryPart {
+	readonly path: string
+	readonly scope: StoryScopeValue
+}
+
+interface TextRef {
+	readonly element: XmlElement
+	readonly start: number
+	readonly end: number
+	text: string
+	modified: boolean
+}
+
+interface MatchSpan {
+	readonly start: number
+	readonly end: number
+	readonly replacement: string
+}
+
+interface MutablePlaceholder {
+	readonly key: string
+	readonly raw: string
+	readonly rawTokens: Set<string>
+	count: number
+	readonly parts: Set<string>
+	readonly scopes: Set<StoryScopeValue>
 }
 
 const textDecoder = new TextDecoder('utf-8')
@@ -47,9 +148,20 @@ function needsSpacePreserve(text: string): boolean {
 	return text.length > 0 && (/^\s/.test(text) || /\s$/.test(text) || /\s{2,}/.test(text))
 }
 
+function escapeRegExp(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function isWmlTextElement(el: XmlElement): boolean {
+	if (el.namespaceUri === DEFAULT_WML_NAMESPACE || el.namespaceUri === STRICT_WML_NAMESPACE) {
+		return true
+	}
+	return el.namespaceUri === null && (el.prefix === 'w' || el.prefix === null)
+}
+
 function makeWmlElement(
 	prefix: string | null,
-	namespaceUri: string,
+	namespaceUri: string | null,
 	localName: string,
 	attributes: readonly XmlAttribute[] = [],
 	children: readonly XmlNode[] = [],
@@ -100,6 +212,37 @@ function withTextContent(textEl: XmlElement, newText: string): XmlElement {
 	}
 }
 
+/**
+ * Expands a modified `<w:t>` element into interleaved `<w:t>` and `<w:br/>` nodes when
+ * `preserveLineBreaks` is active and the updated text contains line breaks.
+ */
+function buildReplacementNodes(
+	textEl: XmlElement,
+	newText: string,
+	preserveLineBreaks: boolean,
+): XmlElement[] {
+	if (!preserveLineBreaks || !newText.includes('\n') || !isWmlTextElement(textEl)) {
+		return [withTextContent(textEl, newText)]
+	}
+
+	const lines = newText.split(/\r?\n/)
+	if (lines.length <= 1) {
+		return [withTextContent(textEl, newText)]
+	}
+
+	const nodes: XmlElement[] = []
+	for (let i = 0; i < lines.length; i++) {
+		if (i > 0) {
+			nodes.push(makeWmlElement(textEl.prefix, textEl.namespaceUri, 'br'))
+		}
+		const segment = lines[i]!
+		if (segment.length > 0) {
+			nodes.push(withTextContent(textEl, segment))
+		}
+	}
+	return nodes
+}
+
 function extractElementText(element: XmlElement): string {
 	let text = ''
 	for (const child of element.children) {
@@ -111,13 +254,6 @@ function extractElementText(element: XmlElement): string {
 		}
 	}
 	return text
-}
-
-interface TextRef {
-	readonly element: XmlElement
-	readonly start: number
-	readonly end: number
-	text: string
 }
 
 function collectParagraphTextElements(node: XmlElement, out: XmlElement[]): void {
@@ -138,16 +274,23 @@ function collectParagraphTextElements(node: XmlElement, out: XmlElement[]): void
 	}
 }
 
-function replaceElementsMap(node: XmlElement, updates: Map<XmlElement, XmlElement>): XmlElement {
-	const direct = updates.get(node)
-	if (direct) {
-		return direct
-	}
-
+function replaceElementsMap(
+	node: XmlElement,
+	updates: ReadonlyMap<XmlElement, readonly XmlElement[]>,
+): XmlElement {
 	let changed = false
 	const nextChildren: XmlNode[] = []
 	for (const child of node.children) {
 		if (child.kind === 'element') {
+			const replacement = updates.get(child)
+			if (replacement !== undefined) {
+				changed = true
+				for (const item of replacement) {
+					nextChildren.push(item)
+				}
+				continue
+			}
+
 			const updated = replaceElementsMap(child, updates)
 			if (updated !== child) {
 				changed = true
@@ -166,14 +309,81 @@ function replaceElementsMap(node: XmlElement, updates: Map<XmlElement, XmlElemen
 	return { ...node, children: nextChildren }
 }
 
+type MatchFinder = (fullText: string) => MatchSpan[]
+
+function createSingleMatchFinder(search: string, replacement: string): MatchFinder {
+	return fullText => {
+		const matches: MatchSpan[] = []
+		let searchFrom = 0
+		while (searchFrom <= fullText.length - search.length) {
+			const idx = fullText.indexOf(search, searchFrom)
+			if (idx === -1) {
+				break
+			}
+			matches.push({ start: idx, end: idx + search.length, replacement })
+			searchFrom = idx + search.length
+		}
+		return matches
+	}
+}
+
+function createBatchMatchFinder(replacements: ReadonlyMap<string, string>): MatchFinder {
+	// Longest keys first so prefix tokens cannot shadow longer keys at the same offset.
+	const sortedKeys = Array.from(replacements.keys()).sort((a, b) => b.length - a.length)
+	const regex = new RegExp(sortedKeys.map(escapeRegExp).join('|'), 'g')
+
+	return fullText => {
+		regex.lastIndex = 0
+		const matches: MatchSpan[] = []
+		let match: RegExpExecArray | null
+		while ((match = regex.exec(fullText)) !== null) {
+			const matched = match[0]
+			const replacement = replacements.get(matched)
+			if (replacement !== undefined) {
+				matches.push({
+					start: match.index,
+					end: match.index + matched.length,
+					replacement,
+				})
+			}
+		}
+		return matches
+	}
+}
+
+function normalizeReplacementMap(
+	replacements: Record<string, string> | ReadonlyMap<string, string>,
+): Map<string, string> {
+	const map = new Map<string, string>()
+	const maybeMap = replacements as Partial<ReadonlyMap<string, string>>
+	if (
+		replacements instanceof Map ||
+		(typeof maybeMap.entries === 'function' && typeof maybeMap.forEach === 'function')
+	) {
+		for (const [key, value] of (replacements as ReadonlyMap<string, string>).entries()) {
+			if (key.length > 0) {
+				map.set(key, value)
+			}
+		}
+	}
+	else {
+		for (const [key, value] of Object.entries(replacements)) {
+			if (key.length > 0) {
+				map.set(key, value)
+			}
+		}
+	}
+	return map
+}
+
 /**
- * Replaces all occurrences of `search` within a `<w:p>` element, including tokens
+ * Replaces all matched spans within a `<w:p>` element in a single pass, including tokens
  * split across multiple `<w:r><w:t>` runs by Microsoft Word.
  */
 function replaceInParagraph(
 	paragraph: XmlElement,
-	search: string,
-	replacement: string,
+	findMatches: MatchFinder,
+	preserveLineBreaks: boolean,
 ): { element: XmlElement; count: number } {
 	const textElements: XmlElement[] = []
 	collectParagraphTextElements(paragraph, textElements)
@@ -187,28 +397,17 @@ function replaceInParagraph(
 		const value = extractElementText(el)
 		const start = fullText.length
 		fullText += value
-		refs.push({ element: el, start, end: fullText.length, text: value })
+		refs.push({ element: el, start, end: fullText.length, text: value, modified: false })
 	}
 
-	const matchStarts: number[] = []
-	let searchFrom = 0
-	while (searchFrom <= fullText.length - search.length) {
-		const idx = fullText.indexOf(search, searchFrom)
-		if (idx === -1) {
-			break
-		}
-		matchStarts.push(idx)
-		searchFrom = idx + search.length
-	}
-
-	if (matchStarts.length === 0) {
+	const matches = findMatches(fullText)
+	if (matches.length === 0) {
 		return { element: paragraph, count: 0 }
 	}
 
 	// Apply matches from end to start so earlier character offsets remain valid.
-	for (let m = matchStarts.length - 1; m >= 0; m--) {
-		const matchStart = matchStarts[m]!
-		const matchEnd = matchStart + search.length
+	for (let m = matches.length - 1; m >= 0; m--) {
+		const { start: matchStart, end: matchEnd, replacement } = matches[m]!
 
 		let firstTouched = true
 		for (const ref of refs) {
@@ -216,8 +415,9 @@ function replaceInParagraph(
 				continue
 			}
 
+			const origLen = ref.end - ref.start
 			const localStart = Math.max(0, matchStart - ref.start)
-			const localEnd = Math.min(ref.text.length, matchEnd - ref.start)
+			const localEnd = Math.min(origLen, matchEnd - ref.start)
 			const before = ref.text.slice(0, localStart)
 			const after = ref.text.slice(localEnd)
 
@@ -228,30 +428,33 @@ function replaceInParagraph(
 			else {
 				ref.text = `${before}${after}`
 			}
+			ref.modified = true
 		}
 	}
 
-	const updates = new Map<XmlElement, XmlElement>()
+	const updates = new Map<XmlElement, readonly XmlElement[]>()
 	for (const ref of refs) {
-		updates.set(ref.element, withTextContent(ref.element, ref.text))
+		if (ref.modified) {
+			updates.set(ref.element, buildReplacementNodes(ref.element, ref.text, preserveLineBreaks))
+		}
 	}
 
 	return {
 		element: replaceElementsMap(paragraph, updates),
-		count: matchStarts.length,
+		count: matches.length,
 	}
 }
 
 function replaceTextRecursive(
 	element: XmlElement,
-	search: string,
-	replacement: string,
+	findMatches: MatchFinder,
+	preserveLineBreaks: boolean,
 ): { element: XmlElement; count: number } {
 	let current = element
 	let totalCount = 0
 
 	if (current.localName === 'p') {
-		const result = replaceInParagraph(current, search, replacement)
+		const result = replaceInParagraph(current, findMatches, preserveLineBreaks)
 		current = result.element
 		totalCount += result.count
 	}
@@ -260,7 +463,7 @@ function replaceTextRecursive(
 	const nextChildren: XmlNode[] = []
 	for (const child of current.children) {
 		if (child.kind === 'element') {
-			const res = replaceTextRecursive(child, search, replacement)
+			const res = replaceTextRecursive(child, findMatches, preserveLineBreaks)
 			if (res.element !== child) {
 				childrenChanged = true
 			}
@@ -279,9 +482,101 @@ function replaceTextRecursive(
 	return { element: { ...current, children: nextChildren }, count: totalCount }
 }
 
+function buildPlaceholderRegex(options: FindPlaceholdersOptions): RegExp | null {
+	if (options.pattern) {
+		const flags = options.pattern.flags.includes('g')
+			? options.pattern.flags
+			: `${options.pattern.flags}g`
+		return new RegExp(options.pattern.source, flags)
+	}
+
+	const [open, close] = options.delimiters ?? ['{{', '}}']
+	if (open.length === 0 || close.length === 0) {
+		return null
+	}
+
+	const escapedOpen = escapeRegExp(open)
+	const escapedClose = escapeRegExp(close)
+	return new RegExp(
+		`${escapedOpen}((?:(?!${escapedOpen}|${escapedClose})[\\s\\S])+?)${escapedClose}`,
+		'g',
+	)
+}
+
+function scanPlaceholdersRecursive(
+	element: XmlElement,
+	regex: RegExp,
+	trimKey: boolean,
+	partPath: string,
+	scope: StoryScopeValue,
+	found: Map<string, MutablePlaceholder>,
+): void {
+	if (element.localName === 'p') {
+		const textElements: XmlElement[] = []
+		collectParagraphTextElements(element, textElements)
+		if (textElements.length > 0) {
+			let fullText = ''
+			for (const el of textElements) {
+				fullText += extractElementText(el)
+			}
+
+			regex.lastIndex = 0
+			let match: RegExpExecArray | null
+			while ((match = regex.exec(fullText)) !== null) {
+				if (match[0].length === 0) {
+					regex.lastIndex++
+					continue
+				}
+
+				const raw = match[0]
+				const inner = match[1] ?? raw
+				const key = trimKey ? inner.trim() : inner
+				if (key.length === 0) {
+					continue
+				}
+
+				const existing = found.get(key)
+				if (existing) {
+					existing.count++
+					existing.rawTokens.add(raw)
+					existing.parts.add(partPath)
+					existing.scopes.add(scope)
+				}
+				else {
+					found.set(key, {
+						key,
+						raw,
+						rawTokens: new Set([raw]),
+						count: 1,
+						parts: new Set([partPath]),
+						scopes: new Set([scope]),
+					})
+				}
+			}
+		}
+	}
+
+	// Avoid double-counting AlternateContent Choice + Fallback duplicates during extraction.
+	if (element.localName === 'AlternateContent') {
+		const choice = findChildElement(element, 'Choice')
+		const branch = choice ?? findChildElement(element, 'Fallback')
+		if (branch) {
+			scanPlaceholdersRecursive(branch, regex, trimKey, partPath, scope, found)
+		}
+		return
+	}
+
+	for (const child of element.children) {
+		if (child.kind === 'element') {
+			scanPlaceholdersRecursive(child, regex, trimKey, partPath, scope, found)
+		}
+	}
+}
+
 /**
- * Round-trip DOCX editor for mutating OPC parts, injecting paragraphs, replacing text
- * (including split WordprocessingML runs), and repackaging back into a valid `.docx`.
+ * Round-trip DOCX editor for mutating OPC parts, injecting paragraphs, extracting and
+ * replacing template placeholders across split runs and story parts, and repackaging
+ * back into a valid `.docx`.
  */
 export class DocxEditor {
 	readonly #basePackage: OpcPackage
@@ -317,6 +612,35 @@ export class DocxEditor {
 		return paths
 	}
 
+	/**
+	 * Creates an independent copy of this editor sharing the same immutable `OpcPackage`
+	 * without re-parsing the underlying ZIP archive. Copies any staged edits and deletions.
+	 */
+	public clone(): DocxEditor {
+		const copy = new DocxEditor(this.#basePackage)
+		for (const [lower, staged] of this.#staged) {
+			copy.#staged.set(lower, {
+				path: staged.path,
+				data: staged.data instanceof Uint8Array ? staged.data.slice() : staged.data,
+				compressionMethod: staged.compressionMethod,
+			})
+		}
+		for (const lower of this.#deleted) {
+			copy.#deleted.add(lower)
+		}
+		return copy
+	}
+
+	/**
+	 * Discards all staged part modifications and deletions, restoring the editor to the
+	 * original `basePackage` state for fast multi-record mail-merge reuse.
+	 */
+	public reset(): this {
+		this.#staged.clear()
+		this.#deleted.clear()
+		return this
+	}
+
 	private resolveCanonicalPath(partPath: string): string {
 		const normalized = normalizePartPath(partPath)
 		const lower = normalized.toLowerCase()
@@ -330,6 +654,67 @@ export class DocxEditor {
 			}
 		}
 		return normalized
+	}
+
+	private async resolveStoryParts(options: StoryPartsOptions = {}): Promise<TargetStoryPart[]> {
+		const mainPath = await this.#basePackage.getMainDocumentPartPath()
+		const canonicalMain = this.resolveCanonicalPath(mainPath)
+		const seen = new Set<string>()
+		const targets: TargetStoryPart[] = []
+
+		if (this.hasPart(canonicalMain)) {
+			seen.add(canonicalMain.toLowerCase())
+			targets.push({ path: canonicalMain, scope: StoryScope.Document })
+		}
+
+		const storyKinds: readonly {
+			readonly enabled: boolean
+			readonly kind: OpcRelationshipKindValue
+			readonly scope: StoryScopeValue
+		}[] = [
+			{
+				enabled: options.includeHeaders ?? true,
+				kind: OpcRelationshipKind.Header,
+				scope: StoryScope.Header,
+			},
+			{
+				enabled: options.includeFooters ?? true,
+				kind: OpcRelationshipKind.Footer,
+				scope: StoryScope.Footer,
+			},
+			{
+				enabled: options.includeFootnotes ?? true,
+				kind: OpcRelationshipKind.Footnotes,
+				scope: StoryScope.Footnotes,
+			},
+			{
+				enabled: options.includeEndnotes ?? true,
+				kind: OpcRelationshipKind.Endnotes,
+				scope: StoryScope.Endnotes,
+			},
+		]
+
+		for (const entry of storyKinds) {
+			if (!entry.enabled) {
+				continue
+			}
+
+			const rels = await this.#basePackage.getRelationshipsByKind(mainPath, entry.kind)
+			for (const rel of rels) {
+				if (rel.resolvedTarget === null || !this.hasPart(rel.resolvedTarget)) {
+					continue
+				}
+				const canonical = this.resolveCanonicalPath(rel.resolvedTarget)
+				const lower = canonical.toLowerCase()
+				if (seen.has(lower)) {
+					continue
+				}
+				seen.add(lower)
+				targets.push({ path: canonical, scope: entry.scope })
+			}
+		}
+
+		return targets
 	}
 
 	/** Lists all active part paths after applying staged additions and deletions. */
@@ -505,24 +890,98 @@ export class DocxEditor {
 		return this.setPartXml(mainPath, updatedDoc)
 	}
 
+	private async applyReplacementPass(
+		findMatches: MatchFinder,
+		options: ReplaceTextOptions,
+	): Promise<ReplaceTextResult> {
+		const preserveLineBreaks = options.preserveLineBreaks ?? true
+		const targets = await this.resolveStoryParts(options)
+		const byPart: Record<string, number> = {}
+		let total = 0
+
+		for (const target of targets) {
+			const xml = await this.readPartXml(target.path)
+			const { element: updated, count } = replaceTextRecursive(
+				xml,
+				findMatches,
+				preserveLineBreaks,
+			)
+			if (count > 0) {
+				this.setPartXml(target.path, updated)
+				byPart[target.path] = count
+				total += count
+			}
+		}
+
+		return { replacements: total, byPart }
+	}
+
 	/**
-	 * Replaces all occurrences of `search` with `replacement` in the main document body,
-	 * seamlessly handling tokens split across multiple `<w:r><w:t>` runs.
+	 * Replaces all occurrences of `search` with `replacement` across the main document
+	 * and linked story parts (headers, footers, footnotes, endnotes by default), seamlessly
+	 * handling tokens split across multiple `<w:r><w:t>` runs and multiline values.
 	 */
-	public async replaceText(search: string, replacement: string): Promise<ReplaceTextResult> {
+	public async replaceText(
+		search: string,
+		replacement: string,
+		options: ReplaceTextOptions = {},
+	): Promise<ReplaceTextResult> {
 		if (search.length === 0) {
-			return { replacements: 0 }
+			return { replacements: 0, byPart: {} }
 		}
 
-		const mainPath = await this.#basePackage.getMainDocumentPartPath()
-		const docEl = await this.readPartXml(mainPath)
-		const { element: updatedDoc, count } = replaceTextRecursive(docEl, search, replacement)
+		return this.applyReplacementPass(createSingleMatchFinder(search, replacement), options)
+	}
 
-		if (count > 0) {
-			this.setPartXml(mainPath, updatedDoc)
+	/**
+	 * Applies a batch of literal search-and-replace pairs in a single pass per XML part,
+	 * parsing and serializing each modified part once without recursive re-replacement.
+	 */
+	public async replaceAll(
+		replacements: Record<string, string> | ReadonlyMap<string, string>,
+		options: ReplaceTextOptions = {},
+	): Promise<ReplaceTextResult> {
+		const map = normalizeReplacementMap(replacements)
+		if (map.size === 0) {
+			return { replacements: 0, byPart: {} }
 		}
 
-		return { replacements: count }
+		return this.applyReplacementPass(createBatchMatchFinder(map), options)
+	}
+
+	/**
+	 * Extracts unique template placeholders in order of first appearance across the main
+	 * document and included story parts, safely reconstructing tokens split across runs.
+	 */
+	public async findPlaceholders(
+		options: FindPlaceholdersOptions = {},
+	): Promise<PlaceholderMatch[]> {
+		const regex = buildPlaceholderRegex(options)
+		if (!regex) {
+			return []
+		}
+
+		const trimKey = options.trimKey ?? true
+		const targets = await this.resolveStoryParts(options)
+		const found = new Map<string, MutablePlaceholder>()
+
+		for (const target of targets) {
+			const xml = await this.readPartXml(target.path)
+			scanPlaceholdersRecursive(xml, regex, trimKey, target.path, target.scope, found)
+		}
+
+		const results: PlaceholderMatch[] = []
+		for (const item of found.values()) {
+			results.push({
+				key: item.key,
+				raw: item.raw,
+				rawTokens: Array.from(item.rawTokens),
+				count: item.count,
+				parts: Array.from(item.parts),
+				scopes: Array.from(item.scopes),
+			})
+		}
+		return results
 	}
 
 	/** Rebuilds all untouched, modified, and added parts into a valid `.docx` binary buffer. */
@@ -565,4 +1024,21 @@ export class DocxEditor {
 		const bytes = await this.toBytes()
 		return new Blob([bytes as BlobPart], { type: DOCX_MIME_TYPE })
 	}
+}
+
+/**
+ * Convenience helper that extracts unique template placeholders from a `.docx`
+ * buffer, `OpcPackage`, or `DocxEditor` across the document and linked story parts.
+ */
+export async function extractPlaceholders(
+	input: ArrayBuffer | Uint8Array | OpcPackage | DocxEditor,
+	options: FindPlaceholdersOptions = {},
+): Promise<PlaceholderMatch[]> {
+	const editor =
+		input instanceof DocxEditor
+			? input
+			: input instanceof OpcPackage
+				? DocxEditor.fromPackage(input)
+				: await DocxEditor.from(input)
+	return editor.findPlaceholders(options)
 }
