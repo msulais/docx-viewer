@@ -1046,7 +1046,7 @@ export function mountDemo(container: HTMLElement): void {
 					'DOCX Viewer — Zero-Dependency Canvas Engine',
 				]),
 				new BrElement('p', { className: 'demo-subtitle' }, [
-					'v0.1.0 · ZIP + OPC + Styles + Lists + Tables + Floats + Search + Selectable Text + Editor',
+					'v0.2.0 · ZIP + OPC + Styles + Lists + Tables + Floats + Search + Selectable Text + Editor',
 				]),
 			]),
 			new BrElement('div', { className: 'demo-actions' }, [
